@@ -12,6 +12,11 @@ Most of what they show applies to any GPU program on Hazel: building the environ
 working without a network, choosing a GPU type, sizing the request and checking that
 the job really worked.
 
+We built this with a focus on "born-digital" PDFs (files created on a computer, such as a
+journal article or a working paper) and on getting the text and math right. It might not
+be the right tool for true scans of paper documents, or if your priority is extracting
+data from tables.
+
 For general guidance on GPU jobs on the HPC, see
 [Running GPU jobs](https://github.com/rpguiteras/HPC/wiki/Running-GPU-jobs) on the Wiki.
 
