@@ -2,24 +2,24 @@
 ###############################################################################
 # run_marker.sh  --  SLURM GPU job to run a marker-pdf extraction on Hazel
 #
-# marker's only job script. (Its LSF/tcsh predecessor, run_marker.csh, was retired
-# 2026-10-08 and is archived in notes/lsf-legacy/scripts/.)
+# An EXAMPLE to adapt. "Lesson N" in the comments refers to the Lessons section of
+# README_marker_hpc.md.
 #
 # DO NOT submit this directly. Submit via the driver, which counts pages and
 # computes --time / --partition / --qos / --gres for you:
 #     bash convert_pdf_marker.sh path/to/paper.pdf
 #
 # The driver exports PDF_FILE (absolute path of the ONE pdf to convert) and runs
-#     sbatch --time <HH:MM:SS> --partition <p> --qos <q> --gres gpu:<type>:1 run_marker.sh
+#     sbatch --time <HH:MM:SS> --partition <p> --qos <q> --gres gpu:<type>:1 \
+#            --mem <N>G --cpus-per-task <n> run_marker.sh
 # so the #SBATCH values below are only FALLBACK defaults (sbatch command-line
 # flags win).
 #
 # NOTE `sbatch run_marker.sh` takes the script as an ARGUMENT -- NO `<` input
-# redirect (README TRAP T21).
+# redirect (Lesson 11).
 #
 # Prerequisite: run setup_marker.sh once on a login node to build env_marker312
-# and prefetch the models into MODEL_CACHE_DIR (usrapps/marker_models). Setup is
-# scheduler-agnostic and did not change in the Slurm port.
+# and prefetch the models into MODEL_CACHE_DIR (usrapps/marker_models).
 #
 # Activates that env, points marker at the prefetched offline model cache, and
 # converts the one PDF to Markdown on a GPU -- fully offline (GPU nodes have no
@@ -34,30 +34,31 @@
 ## sbatch command line pointing INTO the artifacts folder (<stem>_marker_artifacts/),
 ## which overrides these. The bare names below land in the submit dir and only catch
 ## a direct `sbatch run_marker.sh` (which aborts at once, since PDF_FILE is unset).
-## NOTE %j is LOWERCASE; an uppercase %J is taken literally (README TRAP T21).
+## NOTE %j is LOWERCASE; an uppercase %J is taken literally (Lesson 11).
 #SBATCH --output=%j.out
 #SBATCH --error=%j.err
 
 ## marker is ONE multithreaded process, so it asks for --ntasks=1 +
-## --cpus-per-task=N, NOT --ntasks=N (README TRAP T20). 8 cores because --force_ocr
-## (our default) rasterizes and OCRs every page, which is CPU-side work feeding the
-## GPU. Hazel GPU nodes are 64-core with 4 GPUs, so 8 sits comfortably inside one
-## GPU's share.
+## --cpus-per-task=N, NOT --ntasks=N (Lesson 4). 4 cores: across 229 measured jobs
+## (2026-12-08) marker used at most 1.41 cores, --force_ocr included. FALLBACK only --
+## the driver passes --cpus-per-task (CPUS_PER_TASK in convert_pdf_marker.sh), which
+## overrides this.
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
+#SBATCH --cpus-per-task=4
 
-## Host RAM. The models want several GB beyond GPU memory. Slurm HARD-ENFORCES --mem
-## via cgroups and oom-kills an over-budget job (state OUT_OF_MEMORY; README TRAP
-## T17), so this is deliberately generous: the 101-page acceptance run (job 659014)
-## peaked at 8.38 GB under --force_ocr. GPU nodes have ~503 GB across 4 GPUs (~125 GB
-## per GPU share), so 32G costs nothing in scheduling delay. Re-check from
-## `seff <jobid>` if a much longer paper is ever converted.
-#SBATCH --mem=32G
+## Host RAM. FALLBACK only -- the driver passes a --mem that grows with page count
+## (MEM_* constants in convert_pdf_marker.sh; 16G floor). Slurm HARD-ENFORCES --mem
+## via cgroups and oom-kills an over-budget job (state OUT_OF_MEMORY; Lesson 4).
+## Measured peak RSS is ~4.7 GB + 0.032 GB/page (at most 7.6 GB up to 127 pages,
+## 18.2 GB at 384). This floor value is also what check_gpu_limits.sh --test
+## submits. Memory never delays scheduling on a >= 503 GB GPU node, but it is billed
+## toward fairshare (0.25 per GB), so do not pad it further.
+#SBATCH --mem=16G
 
 ## Wall time HH:MM:SS -- FALLBACK only; convert_pdf_marker.sh passes a computed
 ## --time on the sbatch command line, which overrides this. The seconds field is
-## MANDATORY (`0:59` would mean 59 SECONDS; README TRAP T21).
+## MANDATORY (`0:59` would mean 59 SECONDS; Lesson 11).
 #SBATCH --time=00:59:00
 
 ## GPU partition + QOS -- FALLBACK only; the driver passes the pair that matches the
@@ -70,24 +71,23 @@
 ## GPU request -- FALLBACK only; the driver passes --gres with a type chosen live by
 ## pick_gpu_type.py. Slurm REQUIRES a type (an untyped `--gres=gpu:1` is rejected at
 ## NCSU) and CANNOT OR types -- see pick_gpu_type.py for how the driver keeps the
-## eligible pool wide anyway (README TRAP T18).
+## eligible pool wide anyway (Lesson 2).
 ##
 ## --gres=gpu:TYPE:1 allocates one WHOLE physical GPU with cgroup device isolation:
-## NCSU configures no `shard`/`mps` GRES types, and job 658992's nvidia-smi dump
-## (2026-08-27) showed an uncontended card. NCSU does not document this, and it
-## matters -- a co-tenant on a shared GPU OOM-killed marker job 507791 in the LSF era
-## (README TRAP T16) -- so Section 4 keeps logging nvidia-smi on every run as standing
-## evidence. If a co-tenant process ever shows up there, add --exclusive (whole node)
-## and accept the longer wait.
+## NCSU configures no `shard`/`mps` GRES types, and nvidia-smi inside our jobs shows an
+## uncontended card. NCSU does not document this, and it matters -- another job sharing
+## the GPU can use up its memory and crash yours -- so Section 4 logs nvidia-smi on
+## every run as standing evidence. If a co-tenant process ever shows up there, add
+## --exclusive (whole node) and accept the longer wait.
 #SBATCH --gres=gpu:h100:1
 
 ## Optional: email on completion.
 ##SBATCH --mail-type=END,FAIL
-##SBATCH --mail-user=rpguiter@ncsu.edu
+##SBATCH --mail-user=<your_unity_id>@ncsu.edu
 
 ## Fail fast and loudly: with -e, bash aborts on a failed command. The explicit
-## checks below are KEPT anyway: README TRAP T6 is about verifying that real OUTPUT
-## FILES exist, not about trusting an exit code.
+## checks below are KEPT anyway: verify that real OUTPUT FILES exist rather than
+## trusting an exit code (Lesson 9).
 set -euo pipefail
 
 # ----------------------------------------------------------------------------
@@ -111,7 +111,7 @@ ENV_PREFIX="${ENV_PREFIX:-$USRAPPS/env_marker312}"
 ## default. We point all caches at usrapps -- the SAME paths setup_marker.sh
 ## prefetched into -- so the offline GPU node finds them. These are `export`ed so
 ## marker's process sees them; a plain assignment would not be inherited by the
-## child (README TRAP T10).
+## child (Lesson 10).
 export MODEL_CACHE_DIR="$USRAPPS/marker_models"   ## marker/datalab weights
 export HF_HOME="$USRAPPS/hf_cache"                ## any HF-Hub pulls
 export XDG_CACHE_HOME="$USRAPPS/xdg_cache"        ## catches ~/.cache/{datalab,surya}
@@ -126,8 +126,8 @@ export TRANSFORMERS_OFFLINE=1
 export TORCH_DEVICE=cuda
 
 ## Anti-fragmentation insurance: let PyTorch grow CUDA allocations in expandable
-## segments so reserved-but-unallocated VRAM does not strand small allocs (the OOM
-## hint in job 507791's traceback). Cheap; no downside.
+## segments so reserved-but-unallocated VRAM does not strand small allocs (PyTorch's
+## own hint in its OOM message). Cheap; no downside.
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 ## Deliberately NOT set: CUDA_VISIBLE_DEVICES. Slurm sets it to the GPUs it
@@ -137,7 +137,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # Section 3 -- CPU thread count
 # ----------------------------------------------------------------------------
 ## $SLURM_CPUS_PER_TASK, NOT $SLURM_NTASKS -- NTASKS is 1 here (one process), so
-## using it would silently single-thread the job (README TRAP T20).
+## using it would silently single-thread the job (Lesson 4).
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
 
 # ----------------------------------------------------------------------------
@@ -168,7 +168,7 @@ module load conda
 ## then a NO-OP that leaves `module load conda`'s BASE python first on PATH (base has
 ## no torch, so the CUDA check below would wrongly fail). Activating base first makes
 ## the next activate a REAL switch (base != prefix), so $ENV_PREFIX/bin lands on PATH.
-## This is the job-side twin of the same trap the bash driver hit on its page count.
+## The driver avoids the same trap by calling the env's python by absolute path (Lesson 8).
 conda activate base
 conda activate "$ENV_PREFIX"
 set -eu
@@ -188,8 +188,8 @@ python -c "import torch, sys; ok = torch.cuda.is_available(); print('CUDA availa
 
 ## Evidence for the exclusivity question in Section 1: if Slurm really hands us a
 ## whole GPU, this listing shows OUR process only (or none yet). A co-tenant process
-## here means --gres is NOT giving exclusive access and the job is exposed to the
-## TRAP T16 OOM again. Purely diagnostic -- never fail the job on it.
+## here means --gres is NOT giving exclusive access and the job could run out of GPU
+## memory through no fault of its own. Purely diagnostic -- never fail the job on it.
 echo "--- nvidia-smi (co-tenancy check; expect no foreign processes) ---"
 nvidia-smi || echo "(nvidia-smi unavailable)"
 echo "-----------------------------------------------------------------"
@@ -269,8 +269,8 @@ echo "Converting $ACTUAL_PDF -> $FINAL"
 ##   --force_ocr     discard the PDF text layer and OCR every page, so INLINE math
 ##                   comes out as $...$ instead of italic Unicode (*x*/<sup>/bar) and
 ##                   marker's page-anchor/citation links are dropped. This is the
-##                   default after the A/B in resources/docling_vs_marker_comparison.md
-##                   (net win on born-digital econ PDFs). Trade-off is content, not
+##                   default because it was a net win in our tests on born-digital
+##                   economics PDFs. Trade-off is content, not
 ##                   speed: it can drop code listings + garble footnote markers. The
 ##                   driver's --no-force-ocr omits it (text-layer extraction).
 ##   --redo_inline_math  only takes effect WITH --use_llm (no-op on its own).
@@ -289,12 +289,12 @@ if ! marker_single "$ACTUAL_PDF" \
 fi
 
 # ----------------------------------------------------------------------------
-# Section 7 -- relocate into the repo naming convention (raw md + artifacts)
+# Section 7 -- relocate into our naming convention (raw md + artifacts)
 # ----------------------------------------------------------------------------
 ## marker_postprocess.py moves figures into $ART, rewrites the md's image links to
 ## point there, and writes $RAW. It is a committed .py (not shell/sed) because the
-## link rewrite is fragile string handling (README TRAP T3). It reads only env vars,
-## so it is scheduler-agnostic.
+## link rewrite is fragile string handling. It reads only env vars, so it does not
+## depend on the scheduler.
 PYPOST="${SLURM_SUBMIT_DIR:-$PWD}/marker_postprocess.py"
 if [ ! -e "$PYPOST" ]; then
     echo "ERROR: $PYPOST not found -- marker_postprocess.py must sit next to run_marker.sh."
@@ -308,9 +308,8 @@ if ! python "$PYPOST"; then
     exit 1
 fi
 
-## Belt-and-suspenders: confirm the raw .md was actually produced. README TRAP T6 is
-## about checking for real OUTPUT FILES, not just a clean exit code -- that still
-## holds under bash + `set -e`.
+## Belt-and-suspenders: confirm the raw .md was actually produced, not just that the
+## exit code was clean (Lesson 9).
 if [ ! -e "$RAW" ]; then
     echo "ERROR: expected $RAW was not produced -- treating as failure."
     exit 1
@@ -320,10 +319,10 @@ fi
 # Section 8 -- cleanup step -> final <stem>_marker.md  (runs INSIDE the job)
 # ----------------------------------------------------------------------------
 ## marker has NO cleanup script (its LaTeX/tables are already clean), so the final
-## is just a copy of the raw. The raw is kept alongside. (docling/nougat run their
-## fix_*.py here instead; this is the spot a marker cleanup would slot into.)
+## is just a copy of the raw. The raw is kept alongside. (This is the spot to add your
+## own cleanup of the markdown.)
 ## This runs INSIDE the job because sbatch returns as soon as the job is QUEUED
-## (README TRAP T15) -- the driver is long gone by now.
+## (Lesson 10) -- the driver is long gone by now.
 cp "$RAW" "$FINAL"
 echo "Done: $RAW  +  $ART/  ->  $FINAL"
 
@@ -344,6 +343,7 @@ fi
 ##
 ## State TIMEOUT      -> the page-count heuristic in convert_pdf_marker.sh under-
 ##                       estimated; bump OVERHEAD_MIN / RATE_MIN_PER_PAGE there.
-## State OUT_OF_MEMORY-> raise --mem above. Slurm ENFORCES it (README TRAP T17).
+## State OUT_OF_MEMORY-> raise the MEM_* constants in convert_pdf_marker.sh (its --mem
+##                       overrides the one above). Slurm ENFORCES it (Lesson 4).
 ## State FAILED       -> your program, not the scheduler: read the .err.
 ## A missing-model error means re-run setup_marker.sh on a login node.

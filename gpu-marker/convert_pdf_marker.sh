@@ -5,7 +5,7 @@
 # Usage (run on a LOGIN node):
 #     bash convert_pdf_marker.sh [--dry-run] [--gpu TYPE]
 #                                [--no-force-ocr] [--paginate | --page-comments]
-#                                [--marker-args "<flags>"]
+#                                [--no-seff] [--marker-args "<flags>"]
 #                                [--output STEM] [--pages N-M] PDF [PDF ...]
 #
 #   --paginate        keep marker's native page separator ({N} + 48 dashes; N is the
@@ -14,6 +14,11 @@
 #                     the page (PDF /PageLabels, else numbers found in the page's
 #                     header/footer text), falling back to the original PDF page
 #                     number. Implies --paginate. See pdf_page_labels.py.
+#   --no-seff         skip the follow-up accounting job. By default a tiny second job
+#                     (--dependency=afterany:<jobid>) runs `sacct` (+ `seff`, where
+#                     installed) once the marker job ENDS -- success, failure, or
+#                     timeout -- and writes it to <stem>_marker_artifacts/<jobid>.seff
+#                     (peak memory = MaxRSS, CPU, wall).
 #
 #   Each PDF argument may be a path, a name WITHOUT the .pdf extension (paper ->
 #   paper.pdf, after checking it exists), or a glob ('*.pdf', 'smith*' -- quote it
@@ -23,13 +28,13 @@
 #   with one match it is the exact stem. --pages/--gpu/--marker-args apply to every
 #   PDF. MARKER_MAX_BATCH (default 25) caps how many jobs one call may submit.
 #
-#   Submits to SLURM (`sbatch`), Hazel's scheduler since 2026-08-17. The LSF path
-#   (--lsf + run_marker.csh) was removed 2026-10-08; the last LSF-capable copies of
-#   this driver and that job script are archived in notes/lsf-legacy/.
+#   --force_ocr is ON BY DEFAULT (best inline-math LaTeX + cleanest prose in our
+#   tests on economics papers). Use --no-force-ocr for text-layer extraction (e.g.
+#   papers whose value is in code listings, which force_ocr can drop).
 #
-#   --force_ocr is ON BY DEFAULT (best inline-math LaTeX + cleanest prose; see
-#   resources/docling_vs_marker_comparison.md). Use --no-force-ocr for text-layer
-#   extraction (e.g. papers whose value is in code listings, which force_ocr can drop).
+#   This is an EXAMPLE to adapt, not a supported tool. "Lesson N" in the comments
+#   refers to the Lessons section of README_marker_hpc.md, which also lists what to
+#   change before you use it.
 #
 # What it does, in order:
 #   1. validates the argument (one .pdf that exists) and resolves it to an
@@ -37,10 +42,12 @@
 #      would not resolve on the compute node);
 #   2. counts the PDF's pages with pypdfium2 (guaranteed present in env_marker312)
 #      on the login node;
-#   3. turns the page count into a GENEROUS wall-time estimate and picks the lane:
-#      the 2-hour short lane if the estimate is <= 120 min, the general one otherwise;
-#   4. asks pick_gpu_type.py which acceptable GPU type has the most free GPUs right
-#      now (Slurm demands ONE named type in --gres and cannot OR them);
+#   3. turns the page count into a GENEROUS wall-time estimate and memory request
+#      (both measured; see the constants below) and picks the lane: the 2-hour
+#      short lane if the estimate is <= 120 min, the general one otherwise;
+#   4. asks pick_gpu_type.py which acceptable GPU type has the most GPUs we could
+#      start on right now -- free on the nodes AND unused under the lane QOS's
+#      per-type caps (Slurm demands ONE named type in --gres and cannot OR them);
 #   5. exports PDF_FILE (+ the optional contract vars) and submits, passing the
 #      computed sizing on the COMMAND LINE, which overrides the in-script
 #      #SBATCH fallback directives.
@@ -59,16 +66,36 @@ set -euo pipefail
 # ----------------------------------------------------------------------------
 # Wall-time heuristic. minutes = ceil(OVERHEAD_MIN + RATE_MIN_PER_PAGE * pages).
 #
-# RETUNED in the Slurm port (was 12 / 0.8). Measured marker throughput is ~0.09
-# min/page, so 0.8 was ~9x padding -- and that padding had become actively harmful:
-# it pushed a ~135-page paper past the 120-minute cutoff and out of the 2-hour short
-# lane for no reason. 0.25 min/page still leaves ~2.8x headroom, and there is no
-# timeout evidence arguing for more (the one marker failure on record, LSF job
-# 507791, was a co-tenant GPU OOM -- README TRAP T16 -- not a wall-time overrun).
-# OVERHEAD covers model load + IO. Retune from `seff <jobid>` / `sacct`.
+# MEASURED on 229 completed jobs (2026-12-08; README, "How the requests were sized"):
+# every job used at most 1/3.14 of this request; the tightest was a 27-page a10 job
+# (7 min of 22). The criterion is >= 3x on the slowest GPU (a10), and of the
+# candidates checked only (15, 0.20) also meets it, saving ~2 min on a typical job.
+# The wait data show no sign that a shorter --time starts sooner, so this stays.
+# OVERHEAD covers model load (20 s on h200 to 140 s on some l40s nodes) + IO.
+# Re-measure for your own documents from the .seff files this driver leaves behind.
 # ----------------------------------------------------------------------------
 OVERHEAD_MIN=15
 RATE_MIN_PER_PAGE=0.25
+
+# Host-RAM request, whole GB:
+#     mem = max(MEM_FLOOR_GB, ceil(MEM_SAFETY * (MEM_BASE_GB + MEM_GB_PER_PAGE * pages)))
+# -> 16G up to 44 pages, 21G at 100, 30G at 200, 47G at 384, 102G at 1000.
+# MEASURED (same 229 jobs): peak RSS ~ 4.7 GB + 0.032 GB/page, at most 18.2 GB (384
+# pages); the base and slope here sit above every observed job, and the 2x on top
+# leaves >= 2.25x headroom on all of them. Slurm OOM-KILLS at --mem (Lesson 4),
+# hence the margin. Memory never limits which GPU we get (no QOS or partition
+# caps it; every GPU node has >= 503 GB), but it IS billed: both GPU partitions'
+# TRESBillingWeights charge Mem=0.25 per GB and CPU=1.0 per core toward fairshare,
+# next to the GPU itself (a10=18, l40s=40, h200=120). Right-sizing is therefore a
+# fairshare saving, not a scheduling one.
+MEM_FLOOR_GB=16
+MEM_BASE_GB=6
+MEM_GB_PER_PAGE=0.045
+MEM_SAFETY=2
+
+# Cores. marker is one process that used at most 1.41 cores (median ~1.0) across
+# all 229 jobs, including --force_ocr; 8 cores billed 8 units for ~7 idle ones.
+CPUS_PER_TASK=4
 
 # <= this -> the 2-hour short lane (gpu_partners/short_gpu); above it -> the general
 # lane (gpu/gpu). Set it to 0 to disable the short lane entirely -- e.g. if
@@ -78,20 +105,24 @@ RATE_MIN_PER_PAGE=0.25
 # without editing this file: MARKER_SHORT_CUTOFF_MIN=0 bash convert_pdf_marker.sh ...
 SHORT_QUEUE_CUTOFF_MIN="${MARKER_SHORT_CUTOFF_MIN:-120}"
 
-# Hard ceiling of the Slurm `gpu` QOS. VERIFIED 2026-08-27 via `sqos -v`: MaxWall
-# is 3 days, NOT the 4 days assumed during the port. Refuse above it ourselves, with
-# a message that says what to do, rather than letting sbatch reject it opaquely.
+# Hard ceiling of the Slurm `gpu` QOS: MaxWall is 3 days (read with `sqos -v`).
+# Refuse above it ourselves, with a message that says what to do, rather than letting
+# sbatch reject it opaquely.
 MAX_MINUTES=4320
 
-# Acceptable --gres GPU types, per lane, in preference order. These are LANE-SPECIFIC
-# because the two QOSes allow DIFFERENT hardware: `sqos -v` shows the short_gpu QOS
-# with GrpTRES gpu:a100=0, gpu:h100=0, gpu:h200=0 (i.e. forbidden) and gpu:l40s=20,
-# while the gpu QOS has gpu:l40s=0 and gpu:h200=0 but gpu:h100=8, gpu:l40=8. A type
-# that is legal in one lane is therefore REJECTED in the other, so the driver must
-# pick the type only AFTER it has picked the lane. Old p100/gtx_1080/rtx_2080 cards
-# are deliberately excluded. Override either list from the environment.
-SHORT_GPU_TYPES="${MARKER_SHORT_GPU_TYPES:-l40s,a10}"
-GENERAL_GPU_TYPES="${MARKER_GENERAL_GPU_TYPES:-h100,l40,a100,a30}"
+# CANDIDATE --gres GPU types, per lane, in preference order (first = fallback). Each
+# QOS allows DIFFERENT hardware, and NCSU changes which: on 2026-08-27 short_gpu
+# allowed l40s and forbade a100/h100/h200; on 2026-11-02 it was the reverse
+# (MaxTRESPU l40s=0, a100=h100=h200=2, a10=4), so every l40s submit failed with
+# QOSMaxGRESPerUser. So these lists are deliberately WIDER than any one policy:
+# pick_gpu_type.py reads the lane's QOS limits live (sacctmgr) and drops whatever is
+# set to 0 before choosing (Lesson 1). The type is still picked only AFTER the
+# lane. Deliberately excluded: old p100/gtx_1080/rtx_2080 cards, and rtx_6000_pro
+# (Blackwell, sm_120 -- env_marker312's torch 2.7.1+cu118 has no kernels for it).
+# marker has run on a10, a30, h100, h200 and l40s; a100 and l40 are supported by the
+# same torch build but not yet tried. Override either list from the environment.
+SHORT_GPU_TYPES="${MARKER_SHORT_GPU_TYPES:-a10,a100,h200,h100,l40s,a30}"
+GENERAL_GPU_TYPES="${MARKER_GENERAL_GPU_TYPES:-h100,l40,a100,a30,l40s,h200}"
 
 # The gpu / short_gpu QOSes are reachable ONLY through the GPU account (`sqos -v`
 # associations: account=<user>_gpu). A user whose DEFAULT account is the CPU one
@@ -110,8 +141,8 @@ ENV_NAME="env_marker312"
 # ----------------------------------------------------------------------------
 DRYRUN="${DRYRUN:-0}"
 GPU_TYPE_OVERRIDE=""
-# force_ocr is the DEFAULT extraction mode (the verified net win for inline math +
-# clean prose; see resources/docling_vs_marker_comparison.md). Turn it off per-run
+# force_ocr is the DEFAULT extraction mode (a net win for inline math + clean prose
+# in our tests on economics papers). Turn it off per-run
 # with --no-force-ocr (or FORCE_OCR=0 in the env) for papers whose value is in code
 # listings, which force_ocr can drop. Any --marker-args flags are ADDED on top.
 FORCE_OCR="${FORCE_OCR:-1}"
@@ -124,17 +155,12 @@ PAGE_RANGE=""
 # else PDF page order); it implies --paginate, so giving both means --page-comments.
 PAGINATE=0
 PAGE_COMMENTS=0
-USAGE='usage: bash convert_pdf_marker.sh [--dry-run] [--gpu TYPE] [--no-force-ocr] [--paginate | --page-comments] [--marker-args "<flags>"] [--output STEM] [--pages N-M] PDF [PDF ...]   (PDF = path, name without .pdf, or glob)'
+# Follow-up `seff` accounting job, ON by default; --no-seff (or MARKER_SEFF=0) skips it.
+SEFF="${MARKER_SEFF:-1}"
+USAGE='usage: bash convert_pdf_marker.sh [--dry-run] [--gpu TYPE] [--no-force-ocr] [--paginate | --page-comments] [--no-seff] [--marker-args "<flags>"] [--output STEM] [--pages N-M] PDF [PDF ...]   (PDF = path, name without .pdf, or glob)'
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --dry-run) DRYRUN=1; shift ;;
-        --lsf)
-            # Removed, but given its own message: an old shell history or note should
-            # say WHERE the LSF path went, not just "unknown option".
-            echo "ERROR: --lsf was removed 2026-10-08; marker submits to Slurm only." >&2
-            echo "       The last LSF-capable driver and run_marker.csh are archived in" >&2
-            echo "       notes/lsf-legacy/ (notes/lsf-legacy/README.md says how to restore them)." >&2
-            exit 2 ;;
         --gpu)
             if [ "$#" -lt 2 ]; then
                 echo "ERROR: --gpu needs a type, e.g. --gpu h100." >&2
@@ -146,6 +172,7 @@ while [ "$#" -gt 0 ]; do
         --no-force-ocr) FORCE_OCR=0; shift ;;
         --paginate) PAGINATE=1; shift ;;
         --page-comments) PAGINATE=1; PAGE_COMMENTS=1; shift ;;
+        --no-seff) SEFF=0; shift ;;
         --marker-args)
             if [ "$#" -lt 2 ]; then
                 echo "ERROR: --marker-args needs a quoted value, e.g. --marker-args \"--redo_inline_math\"." >&2
@@ -254,6 +281,7 @@ if [ "${#PDF_LIST[@]}" -gt 1 ] || [ "${#MISSING[@]}" -gt 0 ]; then
     [ -n "$USER_MARKER_ARGS" ] && CHILD_FLAGS+=(--marker-args "$USER_MARKER_ARGS")
     if [ "$PAGE_COMMENTS" = "1" ]; then CHILD_FLAGS+=(--page-comments)
     elif [ "$PAGINATE" = "1" ]; then CHILD_FLAGS+=(--paginate); fi
+    [ "$SEFF" = "1" ] || CHILD_FLAGS+=(--no-seff)
     [ -n "$PAGE_RANGE" ] && CHILD_FLAGS+=(--pages "$PAGE_RANGE")
     SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
@@ -402,6 +430,10 @@ fi
 # ----------------------------------------------------------------------------
 MINUTES="$(awk -v p="$PAGES" -v o="$OVERHEAD_MIN" -v r="$RATE_MIN_PER_PAGE" \
     'BEGIN{ m = o + r*p; mi = int(m); if (m > mi) mi++; print mi }')"
+MEM_GB="$(awk -v p="$PAGES" -v f="$MEM_FLOOR_GB" -v b="$MEM_BASE_GB" \
+    -v r="$MEM_GB_PER_PAGE" -v s="$MEM_SAFETY" \
+    'BEGIN{ m = s*(b + r*p); mi = int(m); if (m > mi) mi++; if (mi < f) mi = f; print mi }')"
+MEM="${MEM_GB}G"
 
 if [ "$MINUTES" -gt "$MAX_MINUTES" ]; then
     echo "ERROR: estimated wall time ${MINUTES} min exceeds the ${MAX_MINUTES}-min (3-day) QOS ceiling." >&2
@@ -423,7 +455,7 @@ else
     GPU_TYPES="$GENERAL_GPU_TYPES"
 fi
 # Slurm wants HH:MM:SS; the seconds field is MANDATORY (Slurm reads "0:59" as MM:SS,
-# i.e. 59 SECONDS -- README TRAP T21). HH may exceed 24 -- that is valid.
+# i.e. 59 SECONDS -- Lesson 11). HH may exceed 24 -- that is valid.
 WALL="$(printf '%02d:%02d:00' $((MINUTES / 60)) $((MINUTES % 60)))"
 LANE="--partition=$PARTITION --qos=$QOS"
 
@@ -434,18 +466,21 @@ LANE="--partition=$PARTITION --qos=$QOS"
 # OR types, and GPU model names are not valid --constraint features either. marker
 # needs only ~5 GB of VRAM and does not care which modern GPU it gets, so the widest
 # eligible pool is best: pick_gpu_type.py approximates "any of these types" by naming
-# whichever acceptable type has the most free GPUs right now. It is contractually
+# whichever acceptable type has the most GPUs we could start on right now (free on
+# the nodes and unused under the QOS caps). It is contractually
 # incapable of blocking a submission: on any failure it warns on stderr and prints
 # the first acceptable type, exit 0.
 # ----------------------------------------------------------------------------
+GPU_CHECK=""     # set below when sbatch --test-only has vetted the pick
+GPU_REFUSED=""   # types sbatch --test-only refused, comma-separated
 if [ -n "$GPU_TYPE_OVERRIDE" ]; then
     GPU_TYPE="$GPU_TYPE_OVERRIDE"
     # The two QOSes allow different hardware (see SHORT_GPU_TYPES above), so a
     # pinned type can be legal in one lane and rejected in the other. Warn rather
-    # than refuse -- the lists are a snapshot of `sqos -v` and may go stale.
+    # than refuse -- the QOS limits change without notice (check `sqos -v`).
     case ",$GPU_TYPES," in
         *",$GPU_TYPE,"*) ;;
-        *) echo "WARNING: --gpu $GPU_TYPE is not in this lane's allowed types ($GPU_TYPES)." >&2
+        *) echo "WARNING: --gpu $GPU_TYPE is not in this lane's candidate types ($GPU_TYPES)." >&2
            echo "         Lane is --partition=$PARTITION --qos=$QOS; sbatch may reject it." >&2 ;;
     esac
 else
@@ -456,12 +491,47 @@ else
         exit 1
     fi
     # Scope the probe to THIS lane: a type that is free on the other
-    # partition is useless here, and asking for it would be rejected.
-    GPU_TYPE="$(MARKER_GPU_PARTITIONS="$PARTITION" MARKER_GPU_TYPES="$GPU_TYPES" \
-        "$ENV_PY" "$PICKER" || true)"
+    # partition is useless here, and asking for it would be rejected. The QOS lets
+    # the picker drop the types this lane's QOS currently sets to 0. RANKED=1 returns
+    # every remaining type, most startable first, for the scheduler check below.
+    RANKED="$(MARKER_GPU_PARTITIONS="$PARTITION" MARKER_GPU_TYPES="$GPU_TYPES" \
+        MARKER_GPU_QOS="$QOS" MARKER_GPU_RANKED=1 "$ENV_PY" "$PICKER" || true)"
+    GPU_TYPE="$(printf '%s\n' "$RANKED" | head -n 1)"
     if [ -z "$GPU_TYPE" ]; then
         echo "ERROR: pick_gpu_type.py returned nothing -- pass --gpu TYPE explicitly." >&2
         exit 1
+    fi
+
+    # Ask the SCHEDULER, not just sinfo and the QOS: `sbatch --test-only` with this
+    # job's real request (the computed memory, cores, lane, wall time and type, on
+    # run_marker.sh), and take the first type it accepts. On 2026-11-02 short_gpu allowed
+    # a100 and gpu26 sat idle with 4 a100s, yet every a100 request on gpu_partners
+    # was refused ("Requested node configuration is not available"), even at 1 CPU /
+    # 4G -- nothing visible to us explained it (Lesson 3). Never
+    # blocks: if no type is accepted, or sbatch is missing, the top-ranked type is
+    # submitted anyway and sbatch's own error says why. A test-only is ~1 s and
+    # queues nothing, so it also runs under --dry-run. MARKER_GPU_TEST=0 skips it.
+    if [ "${MARKER_GPU_TEST:-1}" = "1" ] && command -v sbatch >/dev/null 2>&1; then
+        for t in $RANKED; do
+            out="$(sbatch --test-only --time="$WALL" --partition="$PARTITION" \
+                --qos="$QOS" --account="$SLURM_ACCOUNT_NAME" --gres="gpu:${t}:1" \
+                --mem="$MEM" --cpus-per-task="$CPUS_PER_TASK" \
+                "$SCRIPT_DIR/run_marker.sh" 2>&1 || true)"   # a refusal exits 1; set -e
+            # Accepted = "sbatch: Job N to start at <time> using ..."; anything else
+            # ("allocation failure: ...", "error: ...") is a refusal.
+            if printf '%s' "$out" | grep -q 'to start at'; then
+                GPU_TYPE="$t"
+                GPU_CHECK="accepted by sbatch --test-only, est. start $(printf '%s' "$out" | sed -n 's/.*to start at \([^ ]*\).*/\1/p' | head -n 1)"
+                break
+            fi
+            echo "gpucheck: $t refused by sbatch --test-only: $(printf '%s' "$out" | head -n 1)" >&2
+            GPU_REFUSED="${GPU_REFUSED:+$GPU_REFUSED,}$t"
+        done
+        if [ -z "$GPU_CHECK" ]; then
+            GPU_TYPE="$(printf '%s\n' "$RANKED" | head -n 1)"
+            GPU_CHECK="NO candidate accepted by sbatch --test-only -- submitting anyway"
+            echo "WARNING: the scheduler refused every candidate type ($(echo $RANKED | tr ' ' ',')); run check_gpu_limits.sh." >&2
+        fi
     fi
 fi
 
@@ -473,11 +543,20 @@ else
 fi
 echo "output:   $OUT_DIR/${STEM}_marker.md"
 echo "wall:     --time=$WALL  ($MINUTES min = ${OVERHEAD_MIN} + ${RATE_MIN_PER_PAGE}/page, rounded up)"
+echo "mem/cpu:  --mem=$MEM --cpus-per-task=$CPUS_PER_TASK  (max(${MEM_FLOOR_GB}, ${MEM_SAFETY}*(${MEM_BASE_GB} + ${MEM_GB_PER_PAGE}/page)) GB, rounded up)"
 echo "lane:     $LANE --account=$SLURM_ACCOUNT_NAME  (short lane cutoff ${SHORT_QUEUE_CUTOFF_MIN} min)"
 if [ -n "$GPU_TYPE_OVERRIDE" ]; then
     echo "gpu:      --gres=gpu:${GPU_TYPE}:1  (pinned by --gpu)"
 else
-    echo "gpu:      --gres=gpu:${GPU_TYPE}:1  (most free now, per pick_gpu_type.py; lane allows $GPU_TYPES)"
+    # "most startable" is true only if the scheduler took the picker's first choice; after
+    # a fall-through it took the first type it would ACCEPT (a less-free one).
+    if [ -n "$GPU_REFUSED" ] && [ "${GPU_CHECK#accepted}" != "$GPU_CHECK" ]; then
+        GPU_WHY="most startable type the scheduler accepts; refused: $GPU_REFUSED"
+    else
+        GPU_WHY="most startable now: free on the nodes and under the QOS caps"
+    fi
+    echo "gpu:      --gres=gpu:${GPU_TYPE}:1  ($GPU_WHY, per pick_gpu_type.py; candidates $GPU_TYPES, minus any QOS $QOS sets to 0)"
+    if [ -n "$GPU_CHECK" ]; then echo "          ${GPU_CHECK}"; fi
 fi
 echo "marker:   marker_single ... --output_format markdown ${MARKER_EXTRA_ARGS:-(no extra args)}"
 if [ "$PAGE_COMMENTS" = "1" ]; then
@@ -485,13 +564,16 @@ if [ "$PAGE_COMMENTS" = "1" ]; then
 elif [ "$PAGINATE" = "1" ]; then
     echo "pagemark: marker's native page separator (--paginate_output)"
 fi
-echo "logs:     $ART/<jobid>.{out,err}"
-echo "submit:   sbatch --parsable --export=ALL --output $ART/%j.out --error $ART/%j.err --time $WALL $LANE --account $SLURM_ACCOUNT_NAME --gres gpu:${GPU_TYPE}:1 $SCRIPT_DIR/run_marker.sh   [PDF_FILE=$PDF_FILE, MARKER_EXTRA_ARGS=$MARKER_EXTRA_ARGS]"
+if [ "$SEFF" = "1" ]; then
+    echo "logs:     $ART/<jobid>.{out,err,seff}  (.seff from a follow-up afterany job; --no-seff skips it)"
+else
+    echo "logs:     $ART/<jobid>.{out,err}  (--no-seff: no follow-up accounting job)"
+fi
+echo "submit:   sbatch --parsable --export=ALL --output $ART/%j.out --error $ART/%j.err --time $WALL $LANE --account $SLURM_ACCOUNT_NAME --gres gpu:${GPU_TYPE}:1 --mem $MEM --cpus-per-task $CPUS_PER_TASK $SCRIPT_DIR/run_marker.sh   [PDF_FILE=$PDF_FILE, MARKER_EXTRA_ARGS=$MARKER_EXTRA_ARGS]"
 
-# force_ocr is the default. It is VERIFIED to fit the wall-time budget above (~0.09
-# min/page actual vs the 0.25 budgeted; the only force_ocr failure was an LSF-era
-# co-tenant GPU OOM -- NOT a timeout; README T16). Its trade-off is content, not
-# time: it can drop code listings and garble footnote markers.
+# force_ocr is the default. It fits the wall-time budget above (all 229 measured jobs
+# used it). Its trade-off is content, not time: it can drop code listings and garble
+# footnote markers.
 if [ "$FORCE_OCR" = "1" ]; then
     echo "NOTE:     --force_ocr is ON (default): inline math -> LaTeX + no page-anchor clutter,"
     echo "          but it can DROP code listings -- pass --no-force-ocr for code-heavy papers."
@@ -520,7 +602,7 @@ fi
 # by absolute path; --output/--error send the Slurm logs into the artifacts folder
 # ($ART), which we create first -- sbatch does not create that directory itself.
 #
-# Submission is ASYNCHRONOUS (README TRAP T15): sbatch returns as soon as the job is
+# Submission is ASYNCHRONOUS (Lesson 10): sbatch returns as soon as the job is
 # QUEUED, which is why the raw->final cleanup is the JOB's last step and not
 # something this driver can do.
 # ----------------------------------------------------------------------------
@@ -552,8 +634,8 @@ export USRAPPS ENV_PREFIX
 # --export=ALL is sbatch's default, but it is passed EXPLICITLY because the whole
 # PDF_FILE / MARKER_EXTRA_ARGS / OUTPUT_STEM / SUBSET_PDF contract depends on it;
 # a site default flipped to --export=NONE would otherwise fail confusingly.
-# NOTE `sbatch script.sh` takes the script as an ARGUMENT -- no `<` redirect (an
-# LSF-era `bsub <` habit; `sbatch < run_marker.sh` does not do the same thing).
+# NOTE `sbatch script.sh` takes the script as an ARGUMENT -- no `<` redirect, unlike
+# LSF's `bsub <` (Lesson 11).
 # --parsable prints the bare job id (a bare "12345", or "12345;cluster" on a
 # federation) so we can echo the EXACT log paths instead of a %j placeholder.
 JOBID="$(sbatch --parsable --export=ALL \
@@ -561,9 +643,44 @@ JOBID="$(sbatch --parsable --export=ALL \
     --time="$WALL" --partition="$PARTITION" --qos="$QOS" \
     --account="$SLURM_ACCOUNT_NAME" \
     --gres="gpu:${GPU_TYPE}:1" \
+    --mem="$MEM" --cpus-per-task="$CPUS_PER_TASK" \
     run_marker.sh)"
 JOBID="${JOBID%%;*}"
 echo "Submitted job $JOBID"
 echo "  logs:   $ART/${JOBID}.out  /  $ART/${JOBID}.err"
 echo "  watch:  squeue -j $JOBID -l"
-echo "  after:  seff $JOBID        # right-size --mem / --cpus-per-task from this"
+
+# ----------------------------------------------------------------------------
+# Follow-up accounting job. seff cannot run HERE (sbatch is asynchronous, so the
+# marker job has not even started -- Lesson 10) and not at the end of
+# run_marker.sh either (a still-RUNNING job's accounting is incomplete). So a tiny
+# CPU-only job waits for the marker job to END (afterany: also after a failure,
+# OOM kill, or timeout -- exactly when the numbers matter most), sleeps briefly so
+# the accounting record settles, and writes the accounting to $ART/<jobid>.seff. It
+# uses the user's DEFAULT account/partition (no GPU QOS needed). Best-effort by
+# contract: a rejected submit only warns -- the conversion job is already queued.
+#
+# seff is NOT installed on Hazel's compute nodes ("seff: command not found"; it is a
+# login-node contrib script). So the job runs seff
+# only if it is there, and ALWAYS runs `sacct`, which is core Slurm: per-step MaxRSS
+# (the peak-memory number Hazel's end-of-job summary in the .out lacks), TotalCPU,
+# Elapsed, State, ExitCode.
+# ----------------------------------------------------------------------------
+if [ "$SEFF" = "1" ]; then
+    SEFF_FILE="$ART/${JOBID}.seff"
+    SEFF_CMD="sleep 60
+if command -v seff >/dev/null 2>&1; then seff $JOBID; echo; else echo '(seff is not installed on this node; sacct below has the same accounting)'; fi
+sacct -j $JOBID --units=G --format=JobID%-16,JobName%-12,State%-11,ExitCode,Elapsed,TotalCPU,AllocCPUS,ReqMem,MaxRSS,AveRSS"
+    if SEFF_JOBID="$(sbatch --parsable --dependency="afterany:$JOBID" \
+            --job-name="seff_$JOBID" --time=00:05:00 --mem=100M \
+            --ntasks=1 --cpus-per-task=1 \
+            --output="$SEFF_FILE" --error="$SEFF_FILE" \
+            --wrap="$SEFF_CMD")"; then
+        echo "  seff:   $SEFF_FILE  (follow-up job ${SEFF_JOBID%%;*}, runs after $JOBID ends)"
+    else
+        echo "WARNING: follow-up seff job was not submitted (sbatch's error is above)." >&2
+        echo "         Run 'seff $JOBID' on a login node once the job finishes." >&2
+    fi
+else
+    echo "  after:  seff $JOBID        # right-size --mem / --cpus-per-task from this"
+fi

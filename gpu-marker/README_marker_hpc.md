@@ -1,318 +1,301 @@
-# Running marker on the NCSU Hazel HPC cluster
+---
+header-includes:
+  - \usepackage{amsmath}
+---
 
-A self-contained workflow for extracting PDFs to Markdown with marker-pdf on
-Hazel, using a GPU job under **Slurm**. Companion to the docling setup; marker is a
-SECOND extractor, not a replacement (see "marker vs docling" below).
+# Example: running a GPU tool (marker) on NCSU's Hazel cluster
 
-marker moved to Slurm on 2026-08-27, and its LSF fallback was removed on 2026-10-08
-(archived in `notes/lsf-legacy/`). docling and nougat are still LSF-only and must be
-ported before LSF retires on 2026-12-16/17.
+These scripts convert academic PDFs to Markdown with
+[marker](https://github.com/datalab-to/marker) on a Hazel GPU node, under Slurm. They
+work for us, but they are **examples to adapt or learn from, not a supported tool**.
+Most of what they show applies to any GPU program on Hazel: building the environment,
+working without a network, choosing a GPU type, sizing the request and checking that
+the job really worked.
 
-The scripts that do the work:
+For general guidance on GPU jobs on the HPC, see
+[Running GPU jobs](https://github.com/rpguiteras/HPC/wiki/Running-GPU-jobs) on the Wiki.
 
-- `convert_pdf_marker.sh` -- the DRIVER and the entry point. Run on a login node
-  with ONE PDF; it sizes and submits the job.
-- `setup_marker.sh`  -- run ONCE on a login node. Builds the conda env, installs
-  a GPU-enabled PyTorch, installs marker, prefetches + offline-verifies models.
-  Login-node only, so the scheduler migration did not touch it.
-- `run_marker.sh`    -- the **Slurm** job script (bash + `#SBATCH`). Runs the
-  extraction on a GPU node, fully offline.
-- `pick_gpu_type.py` -- probes `sinfo` for the acceptable GPU type with the most
-  free GPUs, because Slurm's `--gres` needs ONE named type (see below).
-- `marker_postprocess.py` -- relocates figures and rewrites image links. It reads
-  only env vars, so it is scheduler-agnostic (the Slurm port did not change it).
+Limits, prices and measurements below carry the date they were read. NCSU changes the
+GPU limits without notice, so check the current ones with `check_gpu_limits.sh`.
+
+**Contents:** [Files](#files) | [What to change first](#what-to-change-first) |
+[Using the scripts](#using-the-scripts) | [How the driver decides](#how-the-driver-decides) |
+[Lessons](#lessons) | [Submit errors](#submit-errors-and-pending-reasons) |
+[How the requests were sized](#how-the-requests-were-sized) |
+[Software versions](#software-versions) | [After the job](#after-the-job)
 
 ---
 
-## One-time setup
+## Files
 
-Run on a login node (it only installs/downloads -- no compute):
+| File | What it does | What it illustrates |
+| - | - | - |
+| `setup_marker.sh` | Run once on a login node. Builds the conda environment, installs PyTorch and marker, downloads the models. | A pinned environment outside home; downloading everything an offline job needs, then testing it with the network blocked |
+| `convert_pdf_marker.sh` | The driver, and the script you run. Counts pages, sizes the request, chooses a partition and GPU type, submits one job per PDF. | Computing `sbatch` options from the input; testing a request before submitting it |
+| `run_marker.sh` | The Slurm job script. The driver submits it; do not submit it yourself. | Checks before and after the real work, so that a failed run cannot look like a success |
+| `pick_gpu_type.py` | Ranks GPU types by how many you could start on now. | Reading Slurm's limits and usage from a script. Not specific to marker |
+| `check_gpu_limits.sh` | Prints your accounts, the GPU limits, current usage and your GPU jobs. Submits nothing. | The first thing to run when a GPU submit fails |
+| `marker_postprocess.py` | Moves the figures and fixes the image links in the Markdown. | Keeping text processing in Python, out of the job script |
+| `pdf_page_labels.py` | Finds each page's printed number, for `--page-comments`. | -- |
+| `classify_output_diff.py` | Sorts the differences between two conversions of one PDF. | Comparing output that is never identical twice |
+
+---
+
+## What to change first
+
+- **Paths.** The scripts put the environment and models in
+  `/usr/local/usrapps/$GROUP/$USER`. Your group needs a usrapps directory. The path is
+  set on the `USRAPPS=` line of `setup_marker.sh`, `run_marker.sh` and
+  `convert_pdf_marker.sh`. Change all three together.
+- **Account.** GPU jobs are charged to `<your_unity_id>_gpu`. Run
+  `bash check_gpu_limits.sh` to see whether you have that account. If yours has another
+  name, set `MARKER_ACCOUNT`.
+- **Environment name.** `env_marker312` appears in the same three scripts.
+- **GPU types.** `SHORT_GPU_TYPES` and `GENERAL_GPU_TYPES` in the driver list the types
+  that *marker* runs on. Another program may need more GPU memory or a newer PyTorch
+  build, so make your own lists.
+- **Time, memory and cores.** The constants at the top of the driver come from
+  measuring marker on economics papers. For another program, measure again (see
+  [How the requests were sized](#how-the-requests-were-sized)).
+
+To reuse only the GPU selection, take `pick_gpu_type.py` and set `MARKER_GPU_TYPES`,
+`MARKER_GPU_PARTITIONS` and `MARKER_GPU_QOS`.
+
+---
+
+## Using the scripts
+
+Set up once, on a login node (it only installs and downloads):
 
 ```bash
 bash setup_marker.sh
 ```
 
-This creates the environment at:
+Then, also on a login node:
 
-```
-/usr/local/usrapps/rpguiter/rpguiter/env_marker312
-```
-
-and prefetches the marker models into:
-
-```
-/usr/local/usrapps/rpguiter/rpguiter/marker_models
+```bash
+bash convert_pdf_marker.sh path/to/paper.pdf              # submit one job
+bash convert_pdf_marker.sh --dry-run path/to/paper.pdf    # show the decision, do not submit
+bash convert_pdf_marker.sh 'papers/*.pdf'                 # one job per PDF
+bash convert_pdf_marker.sh --gpu h100 path/to/paper.pdf   # insist on one GPU type
+bash convert_pdf_marker.sh --pages 10-25 path/to/paper.pdf
 ```
 
-usrapps is the right home for both: 100 GB quota and backed up, unlike home
-(15 GB) or scratch (/share, purged after 30 days of disuse).
+The header of `convert_pdf_marker.sh` documents every option. Results appear next to the
+PDF:
+
+```
+paper.pdf
+paper_marker.md                  the converted paper
+paper_marker_artifacts/          figures, raw Markdown, job logs
+    <jobid>.out, <jobid>.err     what the job printed
+    <jobid>.seff                 time, CPU and peak memory, written after the job ends
+```
+
+`--force_ocr` is on by default: marker reads every page as an image instead of using the
+PDF's text layer. In our tests on economics papers this gave the best inline math and the
+cleanest prose, but it can drop code listings and garble footnote markers. Use
+`--no-force-ocr` for papers with a lot of code.
 
 ---
 
-## Running an extraction
+## How the driver decides
 
-Run the driver on a login node with ONE PDF (it counts pages, sizes the wall time
-and the lane, and submits the job for you -- do NOT `sbatch run_marker.sh`
-directly; the job aborts without `PDF_FILE`):
+1. **Pages.** It counts the PDF's pages on the login node.
+2. **Time, memory and cores** for $p$ pages:
+   $\lceil 15 + 0.25\,p \rceil$ minutes,
+   $\max(16, \lceil 2\,(6 + 0.045\,p) \rceil)$ GB, and 4 cores. For example, 100 pages
+   gets 40 minutes and 21 GB.
+3. **Lane**, meaning a partition and QOS pair (a QOS is a named set of limits):
+
+   | Estimated time | Request | Time limit |
+   | - | - | - |
+   | up to 120 min (about 420 pages) | `--partition=gpu_partners --qos=short_gpu` | 2 hours |
+   | longer | `--partition=gpu --qos=gpu` | 3 days |
+
+   `gpu_partners` is made up of idle GPUs that belong to partner groups and are open to
+   everyone.
+4. **GPU type.** `pick_gpu_type.py` drops the types the QOS forbids and ranks the rest by
+   how many GPUs you could start on: free on the nodes, within the limits for all users
+   and for you, minus your own jobs already waiting for that type.
+5. **Test.** It asks the scheduler about each type in that order with
+   `sbatch --test-only` and takes the first one accepted. This takes about a second and
+   queues nothing.
+6. **Submit**, followed by a tiny second job that waits for the first to end and records
+   its peak memory.
+
+The options the driver passes on the `sbatch` command line override the `#SBATCH` lines
+in `run_marker.sh`, which are only fallbacks.
+
+*Not yet tested at scale:* counting your own waiting jobs (step 4) is meant to spread a
+large batch across GPU types. We wrote it after our last large batch, so no real batch has
+exercised it yet.
+
+---
+
+## Lessons
+
+The comments in the scripts refer to these by number.
+
+**1. A GPU limit of 0 means forbidden, not unlimited, and the limits change.** Each QOS
+sets a limit per GPU type. A type that is not listed has no limit of its own. In August
+2026 `short_gpu` allowed 20 l40s and no h100 or h200; by 2 November it was the reverse,
+and every l40s request failed while `sinfo` showed 15 of them idle. Read the limits when
+you submit; do not write them into a script. Choose the lane first, then the GPU type,
+because each lane allows different types.
+
+**2. You must name exactly one GPU type.** `--gres=gpu:1` is rejected on Hazel, types
+cannot be combined ("l40s or h100"), and GPU models are not valid `--constraint` values.
+If your program runs on several types, choose one at submit time, as `pick_gpu_type.py`
+does. `--gres=gpu:TYPE:1` gives you a whole GPU, so you do not need `--exclusive`.
+
+**3. An idle GPU is not always one you can use.** The QOS also limits how many GPUs *all*
+users together may hold. On 8 December 2026 `short_gpu` allowed 8 l40s in total, out of
+about 88 on the nodes. `squeue` will not show you this, because on Hazel it lists only
+your own jobs. Use:
 
 ```bash
-bash convert_pdf_marker.sh path/to/paper.pdf              # submit
-bash convert_pdf_marker.sh --dry-run path/to/paper.pdf    # decide + print, do not submit
-bash convert_pdf_marker.sh --gpu h100 path/to/paper.pdf   # pin the --gres type
-bash convert_pdf_marker.sh 'papers/*.pdf'                 # wildcards/multiple PDFs: one job each; --output becomes a prefix
+scontrol show assoc_mgr flags=qos qos=short_gpu
 ```
 
-The driver counts pages with `pypdfium2`, computes a generous wall time
-`ceil(15 + 0.25*pages)` min, picks the lane, resolves a GPU type, exports
-`PDF_FILE`, and submits:
+In the `GrpTRES` line, `gres/gpu:l40s=8(6)` means a limit of 8 with 6 in use. Sometimes
+the scheduler refuses a type for no visible reason, so `sbatch --test-only` is the final
+check.
 
-```
-sbatch --parsable --export=ALL --output <art>/%j.out --error <art>/%j.err \
-       --time <HH:MM:SS> --partition <p> --qos <q> --account <user>_gpu \
-       --gres gpu:<type>:1 run_marker.sh
-```
+**4. Cores and memory work differently from LSF.** For one multithreaded process, ask for
+`--ntasks=1 --cpus-per-task=N`; `--ntasks=N` means N separate processes. Set thread counts
+from `$SLURM_CPUS_PER_TASK`, not `$SLURM_NTASKS`. Slurm enforces `--mem`: a job that goes
+over is killed (state `OUT_OF_MEMORY`).
 
-| estimated minutes | Slurm lane |
-| - | - |
-| `<= 120` | `--partition=gpu_partners --qos=short_gpu` (2 h cap) |
-| `> 120`  | `--partition=gpu --qos=gpu` (**3 d** cap) |
+**5. GPU nodes have no internet, so download everything first.** That includes the small
+extras, not just the main model. marker also fetches a font, and our early jobs spent
+minutes trying to download it. Check on the login node with the network blocked; setting
+`HTTPS_PROXY=http://127.0.0.1:9` is an easy way. A successful `import` proves little; load
+the model.
 
-`short_gpu` is no longer a queue but a QOS on the partner partition -- idle
-partner-owned GPUs, open to all users. Both figures come from `sqos -v` on 2026-08-27;
-the general lane is 3 days, NOT the 4 assumed while porting, and the driver's
-`MAX_MINUTES` is 4320 to match. Neither QOS is preemptable (flags are
-`DenyOnLimit,OverPartQOS` only), so the short lane is safe to prefer.
+**6. Keep environments, models and caches out of home.** Home has a 15 GB quota. Use
+`/usr/local/usrapps` and `conda create -p <path>`. Check that your tool obeys the cache
+setting you use: marker's downloader ignores `XDG_CACHE_HOME` and `HF_HOME`, and obeys only
+`MODEL_CACHE_DIR`. Without it, 3 GB went into home.
 
-The 120-minute cutoff itself is `SHORT_QUEUE_CUTOFF_MIN` in the driver, overridable
-per-run as `MARKER_SHORT_CUTOFF_MIN`. Setting it to `0` forces every job into the
-general lane -- the way to exercise that lane in a `--dry-run` without owning a
-500-page PDF, and the escape hatch if `gpu_partners` ever does become preemptable.
+**7. Pin the versions.** A plain `pip install marker-pdf` now gets version 2, which runs its
+GPU model through Docker, and Hazel does not offer Docker. Installing PyTorch first is not
+enough either, because a later `pip install` can replace it. Use a pip constraints file, and
+check the versions after installing. Install PyTorch with `--index-url`, not
+`--extra-index-url`, which lets pip take a different build from PyPI.
 
-The lane also decides the **account** and the **legal GPU types**. Both GPU QOSes hang
-off the `<user>_gpu` account, so the driver passes `--account` explicitly
-(`MARKER_ACCOUNT` overrides) -- without it, a user whose default account is the CPU one
-is told only "Invalid qos specification". And each QOS permits different hardware, via
-its `GrpTRES`, where **0 means forbidden**:
+**8. `conda activate` can silently do nothing.** If you submit from a shell where the
+environment is already active, the job inherits that setting, and activation can leave the
+base Python first on the path. In the job, activate `base` first, then your environment,
+then check `command -v python`. With `set -eu`, wrap `module load` and `conda activate` in
+`set +eu` ... `set -eu`, because they can trip on it. On the login node, the driver avoids
+the problem by calling the environment's Python by its full path.
 
-| Lane | Usable types (driver constant) | Forbidden |
+**9. Check the output, not the job state.** One of our early jobs crashed on a missing
+package and still reported success. The job script checks that PyTorch sees the GPU before
+starting, checks marker's exit code, and checks that the output file exists.
+
+**10. The driver, the job and the Python program are separate processes.** `sbatch` returns
+as soon as the job is queued, so anything that needs the results must be the job's last
+step, or a second job with `--dependency`. Only variables that you `export` reach the
+Python program.
+
+**11. Small syntax traps.**
+
+- `sbatch script.sh` takes the script as an argument. Do not use `<`, as `bsub` did.
+- In log names the job number is `%j`, in lower case.
+- Write times as `HH:MM:SS`. Slurm reads `0:59` as 59 seconds.
+- Slurm does not create the log folder. If it does not exist, the job fails and leaves no
+  log.
+- Scripts need Unix (LF) line endings. A script saved on Windows with CRLF fails with
+  `bad interpreter`.
+
+**12. The output differs from run to run.** marker uses neural networks, and close calls can
+go either way, especially on different GPU types. After changing something, do not expect an
+empty `diff`. Run `classify_output_diff.py` and look for missing blocks or errors that all
+go in one direction.
+
+---
+
+## Submit errors and pending reasons
+
+Start with `bash check_gpu_limits.sh`. Add `--test` to ask the scheduler about every
+candidate type.
+
+| Message | Meaning | What to do |
 | - | - | - |
-| `gpu_partners` / `short_gpu` | `l40s,a10` (`SHORT_GPU_TYPES`) | `a100`, `h100`, `h200` |
-| `gpu` / `gpu` | `h100,l40,a100,a30` (`GENERAL_GPU_TYPES`) | `l40s`, `h200` |
-
-`l40s` is the most plentiful type on the cluster and is forbidden in the general lane
--- which is why the GPU type must be resolved AFTER the lane, never before (README
-TRAP T22). Old p100/gtx_1080/rtx_2080 cards are excluded deliberately. The
-command-line flags override the in-script `#SBATCH` defaults, which exist only as
-fallbacks. Tune the `OVERHEAD_MIN` / `RATE_MIN_PER_PAGE` constants at the top of the
-driver from `seff`.
-
-**The rate constant was cut from 0.8 to 0.25 min/page in the Slurm port.** Measured
-marker throughput is ~0.09 min/page, so 0.8 was ~9x padding -- and that padding had
-become harmful, pushing a ~135-page paper past 120 minutes and out of the 2-hour lane
-for no reason. 0.25 still leaves ~2.8x headroom, and there is no timeout evidence
-against it: the one marker failure on record (LSF job 507791) was a co-tenant GPU OOM.
-
-The final `<stem>_marker.md` lands NEXT TO THE PDF; the figures AND the raw md go
-in a sibling `<stem>_marker_artifacts/` folder (raw at
-`<stem>_marker_artifacts/<stem>_marker_raw.md`). The job runs `marker_single`, then
-`marker_postprocess.py` relocates the figures, rewrites the md's image links into
-`<stem>_marker_artifacts/`, and writes the raw there. marker has no cleanup step, so
-the final is a copy of the raw. (The raw's image links are relative to the PDF's dir,
-so they resolve from there, not from inside the artifacts folder -- raw is archival.)
+| `QOSMaxGRESPerUser` at submit, with no GPU jobs running | The QOS sets that GPU type to 0 | Use an allowed type |
+| `QOSMaxGRESPerUser` at submit, with jobs running | This job would put you over your own limit | Wait, or use another type |
+| `Requested node configuration is not available` | The scheduler cannot place that request there, even if `sinfo` shows idle GPUs | Try another type |
+| `Invalid qos specification` | Usually the wrong account | Add `--account=<your_unity_id>_gpu` |
+| Rejected with `--gres=gpu:1` | No GPU type given | Name one: `--gres=gpu:a10:1` |
+| Pending: `QOSGrpGRES` | All users together have reached the limit for that type | Wait, or cancel and resubmit with another type |
+| Pending: `QOSMaxGRESPerUser` | Your own running jobs fill your limit | Wait |
+| Pending: `ReqNodeNotAvail, May be reserved for other job` | The node is being held for a higher-priority job | Wait; it usually clears in minutes |
 
 ---
 
-## Why these specific choices
+## How the requests were sized
 
-### A SEPARATE env from docling (do not merge them)
-marker and docling both depend on torch / transformers / pydantic and do NOT
-agree on versions -- in particular marker needs a much newer torch (see below).
-Sharing one env risks an unsolvable pip resolve, or pip silently swapping torch
-to a CUDA build that no longer matches the node driver. One env per tool keeps
-each torch pin stable. usrapps has 100 GB, so disk is no reason to merge them.
+We measured 229 completed jobs (3 to 384 pages, on l40s, h200 and a10 GPUs, all with
+`--force_ocr`), then set each request well above the worst case:
 
-### CUDA tag = cu118 (DIFFERENT from docling's cu121)
-This is the key number, and it is forced by marker's torch floor:
-
-| Constraint | Value |
-| - | - |
-| marker 1.10.2 / surya 0.17.1 require | torch >= 2.7.0, < 3.0.0 |
-| highest torch with a cu121 wheel | 2.5.1 (too old for marker) |
-| lowest CUDA build for torch 2.7.x | cu118 |
-| therefore pin | torch 2.7.1 / torchvision 0.22.1, cu118 |
-
-cu118 = CUDA 11.8 runtime, which the A100's 535 driver supports easily (and the
-older 525-driver nodes too) -- so the marker env is actually MORE portable across
-Hazel's GPU fleet than the docling cu121 env. NOTE: docling stays on cu121 /
-torch 2.4.1; the two envs are separate, so the different pins never interact.
-
-History worth remembering (it took three tries to land here): an early guess of
-torch 2.4.1 (copied from docling) and then 2.5.1 both FAILED -- 2.5.1 is below
-marker's 2.7.0 floor, and an unconstrained `pip install marker-pdf` pulled torch
-2.12.0 (a cu126+ build) over the pin. The fix was (a) bump to 2.7.1, (b) use
-cu118 since 2.7.x has no cu121 wheel, (c) pass a pip constraints file so the
-marker install cannot move torch.
-
-### glibc 2.34 is sufficient
-torch 2.7.x wheels are built for manylinux_2_28 (need glibc >= 2.28). Hazel's
-nodes run glibc 2.34 (verified on login AND a compute node), so this is fine. If
-a future torch bump ever fails to import with a "GLIBC_... not found" error, that
-is the cause -- and there is no cu118 escape, since marker's floor is torch 2.7.0
-regardless of CUDA tag (you would have to use an older marker release instead).
-
-### torch via pip + PyTorch's wheel index, pinned with a constraints file
-conda supplies only the Python 3.12 interpreter; torch and marker come from pip.
-torch is installed FIRST with `--index-url` (not `--extra-index-url`), then a pip
-constraints file (`marker_constraints.txt`) pins torch/torchvision so the marker
-install cannot upgrade them. Installing torch first is NOT enough on its own --
-that is exactly how the 2.12.0 swap happened.
-
-### Offline models via MODEL_CACHE_DIR (NOT XDG_CACHE_HOME)
-GPU/compute nodes have no outbound network. The setup script prefetches the
-models on the login node into `marker_models/`, and the job reads them from the
-same path via `MODEL_CACHE_DIR`. Two marker-specific gotchas:
-
-- The datalab downloader (marker's weight fetcher) does NOT respect
-  `XDG_CACHE_HOME` or `HF_HOME` for its own weights -- only `MODEL_CACHE_DIR`. If
-  `MODEL_CACHE_DIR` is not set in the prefetch's shell, it silently dumps 3+ GB
-  into `~/.cache/datalab` and blows the 15 GB home quota. (This happened; see the
-  session log.) The setup script now hard-aborts the prefetch if MODEL_CACHE_DIR
-  is not under usrapps.
-- `HF_HUB_OFFLINE=1` does NOT fully guard marker the way it does docling, because
-  marker pulls weights from Datalab S3, not only the HF Hub. The real guarantee
-  is that the weights are prefetched into MODEL_CACHE_DIR. The setup script
-  verifies this by doing an offline `create_model_dict()` load at the end; if
-  that passes on the login node, the offline GPU job will find the models too.
-
-### Slurm resource directives (`run_marker.sh`)
-```
-#SBATCH --nodes=1 --ntasks=1 --cpus-per-task=8
-#SBATCH --mem=32G
-#SBATCH --time=00:59:00                  ## fallback; driver passes the computed one
-#SBATCH --partition=gpu --qos=gpu        ## fallback; driver passes the lane
-#SBATCH --gres=gpu:h100:1                ## fallback; driver passes the chosen type
-                                         ## (h100, not l40s: it must be legal with
-                                         ##  the --partition=gpu fallback above)
-```
-
-Every directive that the driver computes is a FALLBACK here -- `sbatch` command-line
-flags win. Four of them need explaining (the LSF directive each one replaced is in
-parentheses; the full mapping is in `notes/lsf-legacy/lsf-to-slurm-porting.md`):
-
-- **`--ntasks=1 --cpus-per-task=8`** (was `-n 2`). Slurm separates processes
-  (`--ntasks`) from threads per process (`--cpus-per-task`). marker is ONE
-  multithreaded process, so the cores belong in `--cpus-per-task`; `--ntasks=8` would
-  try to launch eight marker processes. 8 because `--force_ocr` (our default)
-  rasterizes and OCRs every page, which is CPU-side work feeding the GPU; GPU nodes
-  are 64-core with 4 GPUs, so 8 fits inside one GPU's share. `OMP_NUM_THREADS` is set
-  from `$SLURM_CPUS_PER_TASK`, **never** `$SLURM_NTASKS` (which is 1; TRAP T20).
-- **`--mem=32G`** (was `rusage[mem=12GB]`, which LSF treated only as a hint). Slurm
-  ENFORCES this in a cgroup and oom-kills an over-budget job (state `OUT_OF_MEMORY`;
-  TRAP T17). The measured peak is 8.38 GB (101 pages, job 659014), so 32G is generous
-  on purpose; GPU nodes are ~503 GB / 4 GPUs (~125 GB per GPU share), so it costs
-  nothing in scheduling. "Measured throughput" below explains why it stays.
-- **`--time=HH:MM:SS`** (was `-W HH:MM`). The seconds field is mandatory: a bare
-  `0:59` means 59 SECONDS (TRAP T21).
-- **`--gres=gpu:<type>:1`** (was `select[l40s || h100 || h200 || a100]` plus
-  `-gpu "num=1:mode=exclusive_process:mps=no"`) is the one directive that cannot say
-  what we mean. marker needs ~5 GB VRAM and does not care which GPU it gets, so the
-  ideal request is "any acceptable type". But Slurm REQUIRES a GPU type (untyped
-  `--gres=gpu:1` is rejected at NCSU), CANNOT OR types, and does not accept GPU model
-  names as `--constraint` features (TRAP T18). `pick_gpu_type.py` recovers the intent
-  at submit time by asking `sinfo` which acceptable type has the most free GPUs --
-  scoped to the lane's own partition and its legal type list; `--gpu TYPE` overrides
-  it (with a warning if that type is illegal in the current lane). It can never block
-  a submission: on any failure it warns and prints the first type of the list it was
-  handed, which keeps the fallback lane-correct.
-
-  Its parsing was validated against real `sinfo -N -O` output from login04 on
-  2026-08-27 -- free counts for all nine GPU types matched the `si --gpus` Avail column
-  exactly. It skips any node whose state carries a trailing non-letter flag, which
-  covers the documented ones (`*`, `~`, `#`, `$`, `@`) and the undocumented `mixed-`
-  seen on this cluster.
-
-`--gres` also gives the job a whole GPU to itself (TRAP T16). NCSU configures no
-`shard`/`mps` GRES types, so one whole physical GPU with cgroup device isolation
-should be what we get. That was inference from an absence rather than anything NCSU
-documents -- so `run_marker.sh` logs `nvidia-smi` right after its CUDA assertion, and
-**job 658992 (2026-08-27) confirmed it**: an L40S at `0MiB / 46068MiB`, 0%
-utilization, `No running processes found`. A whole, uncontended card, so no
-GPU-sharing setting is needed and `--exclusive` (whole node) is not required. The
-dump stays in the script as standing evidence; if a co-tenant ever appears in it, add
-`--exclusive` and accept the longer wait. The 101-page acceptance run (job 659014)
-showed the same clean card a second time. (Why this matters: under LSF a shared GPU
-let a co-tenant OOM marker job 507791; see `notes/lsf-legacy/lsf-traps.md`.)
-
-### Measured throughput and resource use
-
-Two Slurm runs of the same paper give a clean linear fit for marker under
-`--force_ocr`: **~0.021 min/page marginal, ~0.6 min fixed** (marker's own timer, 37.7 s
-for 3 pages and 163.2 s for 101). Job-level overhead -- conda activation, the CUDA
-assertion, `marker_postprocess.py` -- adds roughly 20 s on top.
-
-| Metric | Measured on 101 pages | Requested | Utilization |
+| Resource | Measured, for $p$ pages | Request | Smallest margin |
 | - | - | - | - |
-| Wall | 3:01 | `--time=00:41:00` | 7% |
-| Peak RSS | 8.38 GB | `--mem=32G` | 26% |
-| CPU | ~1.2 of 8 cores busy | `--cpus-per-task=8` | 15% |
+| Time | about $97 + 3.8\,p$ seconds on an a10, the slowest type | $\lceil 15 + 0.25\,p \rceil$ min | 3.1x |
+| Memory | about $4.7 + 0.032\,p$ GB; at most 18.2 GB | $\max(16, \lceil 2\,(6 + 0.045\,p) \rceil)$ GB | 2.25x |
+| Cores | typically about 1 busy; at most 1.41 | 4 | 2.8x |
 
-**All three requests are deliberately left as they are.** At `RATE_MIN_PER_PAGE=0.25`
-the 120-minute short-lane cutoff is not reached until ~420 pages, so the padding costs
-no lane placement; a GPU share on these nodes is ~125 GB and ~16 cores, so neither the
-memory nor the CPU request delays scheduling; and the failure modes are asymmetric --
-a `TIMEOUT` or Slurm's hard OOM-kill (TRAP T17) loses the whole run, while an
-over-request is free. Trim only if queue waits grow (they were 3 s and 21 s on
-2026-08-27).
+The reasoning carries over to other programs:
 
-Note also that marker's output is **not reproducible run to run** -- see README TRAP
-T23. If you need two runs to be comparable, pin the hardware with `--gpu TYPE`.
-
----
-
-## marker vs docling: when to use which
-
-Both convert PDFs to Markdown on the A100. They are kept as separate tools because
-they have different strengths, NOT because one replaces the other:
-
-- For BORN-DIGITAL academic PDFs (clean embedded text layer), docling already
-  produced near-perfect tables. marker's edge there is modest.
-- marker's real differentiators are inline-math -> LaTeX and often cleaner
-  reading order on multi-column layouts. Reach for marker when those matter, or
-  to cross-check a hard table/figure page against docling's output.
-- marker's headline accuracy feature, `--use_llm` (a Gemini/Ollama pass that
-  merges cross-page tables and cleans math), needs network + an API key and is
-  therefore NOT usable on the offline compute node. Without it, the marker-vs-
-  docling table-quality gap is narrower than marker's benchmarks suggest.
-
-OCR: `--force_ocr` is ON BY DEFAULT in `convert_pdf_marker.sh`. It discards the
-PDF text layer and OCRs every page with Surya's recognizer, which turns INLINE math
-into compilable `$...$` LaTeX and eliminates page-anchor / `<sup>`/`<sub>` clutter.
-The regression is that force_ocr can DROP code listings and garble footnote markers.
-Pass `--no-force-ocr` for papers whose value is in code listings, or scanned pages
-where OCR character-substitution risk is a concern. (See the force_ocr section of
-`docling_vs_marker_comparison.md` for the full evidence and trade-off.)
+- **Start generous, measure, then trim.** `seff <jobid>` (login nodes only) and `sacct` give
+  the numbers. The driver's follow-up job saves them for every run.
+- **Leave a wide margin on time.** A job that reaches its time limit loses all its work. We
+  saw no sign that asking for less time made jobs start sooner. What did matter was staying
+  under the 2-hour limit of the short lane.
+- **Short jobs need a fixed allowance.** Loading the models took 20 to 140 seconds
+  depending on the node, so our tightest job was a short one, not the longest.
+- **Unused memory and cores are not free.** They did not delay our jobs, but Hazel counts
+  them against your fairshare priority: 1 unit per core and 0.25 per GB, next to 18 for an
+  a10, 40 for an l40s or 120 for an h200 (`gpu_partners`, December 2026). Moving from 8
+  cores and 32 GB to 4 and 16 cut the charge by 24% on an a10 and 14% on an l40s.
+- **The GPU type is the largest part of the charge.** If your program runs well on a small
+  GPU, use one.
 
 ---
 
-## After the job: check and right-size
+## Software versions
+
+| Package | Version | Why |
+| - | - | - |
+| Python | 3.12 | |
+| marker-pdf, surya-ocr | 1.10.2, 0.17.1 | The last versions we tested that need no Docker (Lesson 7) |
+| torch, torchvision | 2.7.1, 0.22.1 | marker needs torch 2.7.0 or later |
+| CUDA build | cu118 | The lowest CUDA build of torch 2.7, so it runs on the widest range of drivers (450 or later) |
+
+The cu118 build has no support for the newest cards (`rtx_6000_pro`), so the GPU lists leave
+them out, along with the old p100, gtx_1080 and rtx_2080 cards. marker needs only about 5 GB
+of GPU memory. We have run it on a10, a30, l40s, h100 and h200, but not yet on l40 or a100.
+
+Give each tool its own environment. Programs like this pin PyTorch and related packages to
+versions that rarely agree.
+
+marker's `--use_llm` option needs a network connection, so it does not work on the GPU
+nodes.
+
+---
+
+## After the job
 
 ```bash
-squeue -j <jobid> -l    # while pending or running
-seff <jobid>            # CPU + memory efficiency in one line -- right-size from this
-sacct -j <jobid> --format=JobID,State,ExitCode,Elapsed,MaxRSS,ReqMem
+squeue -j <jobid> -l      # while it waits or runs
+seff <jobid>              # afterwards, on a login node
+sacct -j <jobid> --units=G --format=JobID,State,ExitCode,Elapsed,MaxRSS,ReqMem
 ```
 
-Hazel appends its own resource-usage summary to the tail of the `.out` file, so often
-no command is needed at all.
-
-- State `TIMEOUT` -> you hit the wall-time limit; raise `OVERHEAD_MIN` /
-  `RATE_MIN_PER_PAGE` in the driver.
-- State `OUT_OF_MEMORY` -> raise `--mem` in `run_marker.sh`. Slurm enforces it
-  (TRAP T17).
-- State `FAILED` / non-zero exit -> a program error; read the `.err` file in the artifacts folder
-  (`<stem>_marker_artifacts/<jobid>.err`, next to the source PDF).
-- The job prints `CUDA available: True` once it is on the A100 node. `True` only
-  means torch sees the GPU; marker uses it via `TORCH_DEVICE=cuda` (set in the
-  script). If it prints `False`, the job hard-aborts rather than running on CPU.
-- A "missing model" error on the (offline) GPU node means a weight was not
-  prefetched -- re-run `setup_marker.sh` on a login node, then resubmit.
+- `TIMEOUT`: raise `OVERHEAD_MIN` or `RATE_MIN_PER_PAGE` in the driver.
+- `OUT_OF_MEMORY`: raise the `MEM_*` constants in the driver.
+- `FAILED`: read `<jobid>.err` in the artifacts folder.
+- A missing-model error: run `setup_marker.sh` again on a login node.
+- `CUDA available: False`: the job stops instead of running on the CPU. Try another GPU type
+  or node.

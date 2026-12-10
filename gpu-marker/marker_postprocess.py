@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 ###############################################################################
-# marker_postprocess.py -- relocate marker_single's output into the repo's
+# marker_postprocess.py -- relocate marker_single's output into our own
 # naming convention, as a STANDALONE script called by run_marker.sh.
 #
 # marker_single writes its output to  <workdir>/<stem>/<stem>.md  with the
 # extracted figures (and a *_meta.json) as sibling files in that same folder.
-# We want the repo convention instead. The figures, AND the raw markdown, go into
+# We want our own layout instead. The figures, AND the raw markdown, go into
 # the artifacts folder; only the final <stem>_marker.md sits next to the PDF:
 #
 #     <stem>_marker_artifacts/<stem>_marker_raw.md   the markdown (this script writes it; RAW_MD)
@@ -18,8 +18,8 @@
 #
 # Because the figures move into a subfolder, the markdown's relative image links
 # (e.g. `![](_page_0_Figure_1.jpeg)`) must be rewritten to point into it. Doing
-# that rewrite in shell/sed is exactly the fragile-string-handling the repo warns
-# about (README TRAP T3), so it lives here in committed Python instead. We only
+# that rewrite in shell/sed would be fragile string handling, so it lives here in
+# Python instead. We only
 # rewrite a link when its target was actually one of the moved files, so prose
 # and external (http) links are never touched.
 #

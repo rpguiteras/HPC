@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>readme_marker_hpc</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="README_marker_hpc_files/libs/clipboard/clipboard.min.js"></script>
+<script src="README_marker_hpc_files/libs/quarto-html/quarto.js" type="module"></script>
+<script src="README_marker_hpc_files/libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="README_marker_hpc_files/libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="README_marker_hpc_files/libs/quarto-html/popper.min.js"></script>
+<script src="README_marker_hpc_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="README_marker_hpc_files/libs/quarto-html/anchor.min.js"></script>
+<link href="README_marker_hpc_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="README_marker_hpc_files/libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="README_marker_hpc_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="README_marker_hpc_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="README_marker_hpc_files/libs/bootstrap/bootstrap-943e08653f4bd8ac7ab9292bfc489267.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+</head><body class="fullcontent quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>\usepackage{amsmath}
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+
+
+
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+
+
+
+<section id="example-running-a-gpu-tool-marker-on-ncsus-hazel-cluster" class="level1">
+<h1>Example: running a GPU tool (marker) on NCSU’s Hazel cluster</h1>
+<p>These scripts convert academic PDFs to Markdown with <a href="https://github.com/datalab-to/marker">marker</a> on a Hazel GPU node, under Slurm. They work for us, but they are <strong>examples to adapt or learn from, not a supported tool</strong>. Most of what they show applies to any GPU program on Hazel: building the environment, working without a network, choosing a GPU type, sizing the request and checking that the job really worked.</p>
+<p>Limits, prices and measurements below carry the date they were read. NCSU changes the GPU limits without notice, so check the current ones with <code>check_gpu_limits.sh</code>.</p>
+<p><strong>Contents:</strong> <a href="#files">Files</a> | <a href="#what-to-change-first">What to change first</a> | <a href="#using-the-scripts">Using the scripts</a> | <a href="#how-the-driver-decides">How the driver decides</a> | <a href="#lessons">Lessons</a> | <a href="#submit-errors-and-pending-reasons">Submit errors</a> | <a href="#how-the-requests-were-sized">How the requests were sized</a> | <a href="#software-versions">Software versions</a> | <a href="#after-the-job">After the job</a></p>
+<hr>
+<section id="files" class="level2">
+<h2 class="anchored" data-anchor-id="files">Files</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>File</th>
+<th>What it does</th>
+<th>What it illustrates</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>setup_marker.sh</code></td>
+<td>Run once on a login node. Builds the conda environment, installs PyTorch and marker, downloads the models.</td>
+<td>A pinned environment outside home; downloading everything an offline job needs, then testing it with the network blocked</td>
+</tr>
+<tr class="even">
+<td><code>convert_pdf_marker.sh</code></td>
+<td>The driver, and the script you run. Counts pages, sizes the request, chooses a partition and GPU type, submits one job per PDF.</td>
+<td>Computing <code>sbatch</code> options from the input; testing a request before submitting it</td>
+</tr>
+<tr class="odd">
+<td><code>run_marker.sh</code></td>
+<td>The Slurm job script. The driver submits it; do not submit it yourself.</td>
+<td>Checks before and after the real work, so that a failed run cannot look like a success</td>
+</tr>
+<tr class="even">
+<td><code>pick_gpu_type.py</code></td>
+<td>Ranks GPU types by how many you could start on now.</td>
+<td>Reading Slurm’s limits and usage from a script. Not specific to marker</td>
+</tr>
+<tr class="odd">
+<td><code>check_gpu_limits.sh</code></td>
+<td>Prints your accounts, the GPU limits, current usage and your GPU jobs. Submits nothing.</td>
+<td>The first thing to run when a GPU submit fails</td>
+</tr>
+<tr class="even">
+<td><code>marker_postprocess.py</code></td>
+<td>Moves the figures and fixes the image links in the Markdown.</td>
+<td>Keeping text processing in Python, out of the job script</td>
+</tr>
+<tr class="odd">
+<td><code>pdf_page_labels.py</code></td>
+<td>Finds each page’s printed number, for <code>--page-comments</code>.</td>
+<td>–</td>
+</tr>
+<tr class="even">
+<td><code>classify_output_diff.py</code></td>
+<td>Sorts the differences between two conversions of one PDF.</td>
+<td>Comparing output that is never identical twice</td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+<section id="what-to-change-first" class="level2">
+<h2 class="anchored" data-anchor-id="what-to-change-first">What to change first</h2>
+<ul>
+<li><strong>Paths.</strong> The scripts put the environment and models in <code>/usr/local/usrapps/$GROUP/$USER</code>. Your group needs a usrapps directory. The path is set on the <code>USRAPPS=</code> line of <code>setup_marker.sh</code>, <code>run_marker.sh</code> and <code>convert_pdf_marker.sh</code>. Change all three together.</li>
+<li><strong>Account.</strong> GPU jobs are charged to <code>&lt;your_unity_id&gt;_gpu</code>. Run <code>bash check_gpu_limits.sh</code> to see whether you have that account. If yours has another name, set <code>MARKER_ACCOUNT</code>.</li>
+<li><strong>Environment name.</strong> <code>env_marker312</code> appears in the same three scripts.</li>
+<li><strong>GPU types.</strong> <code>SHORT_GPU_TYPES</code> and <code>GENERAL_GPU_TYPES</code> in the driver list the types that <em>marker</em> runs on. Another program may need more GPU memory or a newer PyTorch build, so make your own lists.</li>
+<li><strong>Time, memory and cores.</strong> The constants at the top of the driver come from measuring marker on economics papers. For another program, measure again (see <a href="#how-the-requests-were-sized">How the requests were sized</a>).</li>
+</ul>
+<p>To reuse only the GPU selection, take <code>pick_gpu_type.py</code> and set <code>MARKER_GPU_TYPES</code>, <code>MARKER_GPU_PARTITIONS</code> and <code>MARKER_GPU_QOS</code>.</p>
+<hr>
+</section>
+<section id="using-the-scripts" class="level2">
+<h2 class="anchored" data-anchor-id="using-the-scripts">Using the scripts</h2>
+<p>Set up once, on a login node (it only installs and downloads):</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> setup_marker.sh</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Then, also on a login node:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> convert_pdf_marker.sh path/to/paper.pdf              <span class="co"># submit one job</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> convert_pdf_marker.sh <span class="at">--dry-run</span> path/to/paper.pdf    <span class="co"># show the decision, do not submit</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> convert_pdf_marker.sh <span class="st">'papers/*.pdf'</span>                 <span class="co"># one job per PDF</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> convert_pdf_marker.sh <span class="at">--gpu</span> h100 path/to/paper.pdf   <span class="co"># insist on one GPU type</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> convert_pdf_marker.sh <span class="at">--pages</span> 10-25 path/to/paper.pdf</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The header of <code>convert_pdf_marker.sh</code> documents every option. Results appear next to the PDF:</p>
+<pre><code>paper.pdf
+paper_marker.md                  the converted paper
+paper_marker_artifacts/          figures, raw Markdown, job logs
+    &lt;jobid&gt;.out, &lt;jobid&gt;.err     what the job printed
+    &lt;jobid&gt;.seff                 time, CPU and peak memory, written after the job ends</code></pre>
+<p><code>--force_ocr</code> is on by default: marker reads every page as an image instead of using the PDF’s text layer. In our tests on economics papers this gave the best inline math and the cleanest prose, but it can drop code listings and garble footnote markers. Use <code>--no-force-ocr</code> for papers with a lot of code.</p>
+<hr>
+</section>
+<section id="how-the-driver-decides" class="level2">
+<h2 class="anchored" data-anchor-id="how-the-driver-decides">How the driver decides</h2>
+<ol type="1">
+<li><p><strong>Pages.</strong> It counts the PDF’s pages on the login node.</p></li>
+<li><p><strong>Time, memory and cores</strong> for <span class="math inline">\(p\)</span> pages: <span class="math inline">\(\lceil 15 + 0.25\,p \rceil\)</span> minutes, <span class="math inline">\(\max(16, \lceil 2\,(6 + 0.045\,p) \rceil)\)</span> GB, and 4 cores. For example, 100 pages gets 40 minutes and 21 GB.</p></li>
+<li><p><strong>Lane</strong>, meaning a partition and QOS pair (a QOS is a named set of limits):</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Estimated time</th>
+<th>Request</th>
+<th>Time limit</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>up to 120 min (about 420 pages)</td>
+<td><code>--partition=gpu_partners --qos=short_gpu</code></td>
+<td>2 hours</td>
+</tr>
+<tr class="even">
+<td>longer</td>
+<td><code>--partition=gpu --qos=gpu</code></td>
+<td>3 days</td>
+</tr>
+</tbody>
+</table>
+<p><code>gpu_partners</code> is made up of idle GPUs that belong to partner groups and are open to everyone.</p></li>
+<li><p><strong>GPU type.</strong> <code>pick_gpu_type.py</code> drops the types the QOS forbids and ranks the rest by how many GPUs you could start on: free on the nodes, within the limits for all users and for you, minus your own jobs already waiting for that type.</p></li>
+<li><p><strong>Test.</strong> It asks the scheduler about each type in that order with <code>sbatch --test-only</code> and takes the first one accepted. This takes about a second and queues nothing.</p></li>
+<li><p><strong>Submit</strong>, followed by a tiny second job that waits for the first to end and records its peak memory.</p></li>
+</ol>
+<p>The options the driver passes on the <code>sbatch</code> command line override the <code>#SBATCH</code> lines in <code>run_marker.sh</code>, which are only fallbacks.</p>
+<p><em>Not yet tested at scale:</em> counting your own waiting jobs (step 4) is meant to spread a large batch across GPU types. We wrote it after our last large batch, so no real batch has exercised it yet.</p>
+<hr>
+</section>
+<section id="lessons" class="level2">
+<h2 class="anchored" data-anchor-id="lessons">Lessons</h2>
+<p>The comments in the scripts refer to these by number.</p>
+<p><strong>1. A GPU limit of 0 means forbidden, not unlimited, and the limits change.</strong> Each QOS sets a limit per GPU type. A type that is not listed has no limit of its own. In August 2026 <code>short_gpu</code> allowed 20 l40s and no h100 or h200; by 2 November it was the reverse, and every l40s request failed while <code>sinfo</code> showed 15 of them idle. Read the limits when you submit; do not write them into a script. Choose the lane first, then the GPU type, because each lane allows different types.</p>
+<p><strong>2. You must name exactly one GPU type.</strong> <code>--gres=gpu:1</code> is rejected on Hazel, types cannot be combined (“l40s or h100”), and GPU models are not valid <code>--constraint</code> values. If your program runs on several types, choose one at submit time, as <code>pick_gpu_type.py</code> does. <code>--gres=gpu:TYPE:1</code> gives you a whole GPU, so you do not need <code>--exclusive</code>.</p>
+<p><strong>3. An idle GPU is not always one you can use.</strong> The QOS also limits how many GPUs <em>all</em> users together may hold. On 8 December 2026 <code>short_gpu</code> allowed 8 l40s in total, out of about 88 on the nodes. <code>squeue</code> will not show you this, because on Hazel it lists only your own jobs. Use:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="ex">scontrol</span> show assoc_mgr flags=qos qos=short_gpu</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>In the <code>GrpTRES</code> line, <code>gres/gpu:l40s=8(6)</code> means a limit of 8 with 6 in use. Sometimes the scheduler refuses a type for no visible reason, so <code>sbatch --test-only</code> is the final check.</p>
+<p><strong>4. Cores and memory work differently from LSF.</strong> For one multithreaded process, ask for <code>--ntasks=1 --cpus-per-task=N</code>; <code>--ntasks=N</code> means N separate processes. Set thread counts from <code>$SLURM_CPUS_PER_TASK</code>, not <code>$SLURM_NTASKS</code>. Slurm enforces <code>--mem</code>: a job that goes over is killed (state <code>OUT_OF_MEMORY</code>).</p>
+<p><strong>5. GPU nodes have no internet, so download everything first.</strong> That includes the small extras, not just the main model. marker also fetches a font, and our early jobs spent minutes trying to download it. Check on the login node with the network blocked; setting <code>HTTPS_PROXY=http://127.0.0.1:9</code> is an easy way. A successful <code>import</code> proves little; load the model.</p>
+<p><strong>6. Keep environments, models and caches out of home.</strong> Home has a 15 GB quota. Use <code>/usr/local/usrapps</code> and <code>conda create -p &lt;path&gt;</code>. Check that your tool obeys the cache setting you use: marker’s downloader ignores <code>XDG_CACHE_HOME</code> and <code>HF_HOME</code>, and obeys only <code>MODEL_CACHE_DIR</code>. Without it, 3 GB went into home.</p>
+<p><strong>7. Pin the versions.</strong> A plain <code>pip install marker-pdf</code> now gets version 2, which runs its GPU model through Docker, and Hazel does not offer Docker. Installing PyTorch first is not enough either, because a later <code>pip install</code> can replace it. Use a pip constraints file, and check the versions after installing. Install PyTorch with <code>--index-url</code>, not <code>--extra-index-url</code>, which lets pip take a different build from PyPI.</p>
+<p><strong>8. <code>conda activate</code> can silently do nothing.</strong> If you submit from a shell where the environment is already active, the job inherits that setting, and activation can leave the base Python first on the path. In the job, activate <code>base</code> first, then your environment, then check <code>command -v python</code>. With <code>set -eu</code>, wrap <code>module load</code> and <code>conda activate</code> in <code>set +eu</code> … <code>set -eu</code>, because they can trip on it. On the login node, the driver avoids the problem by calling the environment’s Python by its full path.</p>
+<p><strong>9. Check the output, not the job state.</strong> One of our early jobs crashed on a missing package and still reported success. The job script checks that PyTorch sees the GPU before starting, checks marker’s exit code, and checks that the output file exists.</p>
+<p><strong>10. The driver, the job and the Python program are separate processes.</strong> <code>sbatch</code> returns as soon as the job is queued, so anything that needs the results must be the job’s last step, or a second job with <code>--dependency</code>. Only variables that you <code>export</code> reach the Python program.</p>
+<p><strong>11. Small syntax traps.</strong></p>
+<ul>
+<li><code>sbatch script.sh</code> takes the script as an argument. Do not use <code>&lt;</code>, as <code>bsub</code> did.</li>
+<li>In log names the job number is <code>%j</code>, in lower case.</li>
+<li>Write times as <code>HH:MM:SS</code>. Slurm reads <code>0:59</code> as 59 seconds.</li>
+<li>Slurm does not create the log folder. If it does not exist, the job fails and leaves no log.</li>
+<li>Scripts need Unix (LF) line endings. A script saved on Windows with CRLF fails with <code>bad interpreter</code>.</li>
+</ul>
+<p><strong>12. The output differs from run to run.</strong> marker uses neural networks, and close calls can go either way, especially on different GPU types. After changing something, do not expect an empty <code>diff</code>. Run <code>classify_output_diff.py</code> and look for missing blocks or errors that all go in one direction.</p>
+<hr>
+</section>
+<section id="submit-errors-and-pending-reasons" class="level2">
+<h2 class="anchored" data-anchor-id="submit-errors-and-pending-reasons">Submit errors and pending reasons</h2>
+<p>Start with <code>bash check_gpu_limits.sh</code>. Add <code>--test</code> to ask the scheduler about every candidate type.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Meaning</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>QOSMaxGRESPerUser</code> at submit, with no GPU jobs running</td>
+<td>The QOS sets that GPU type to 0</td>
+<td>Use an allowed type</td>
+</tr>
+<tr class="even">
+<td><code>QOSMaxGRESPerUser</code> at submit, with jobs running</td>
+<td>This job would put you over your own limit</td>
+<td>Wait, or use another type</td>
+</tr>
+<tr class="odd">
+<td><code>Requested node configuration is not available</code></td>
+<td>The scheduler cannot place that request there, even if <code>sinfo</code> shows idle GPUs</td>
+<td>Try another type</td>
+</tr>
+<tr class="even">
+<td><code>Invalid qos specification</code></td>
+<td>Usually the wrong account</td>
+<td>Add <code>--account=&lt;your_unity_id&gt;_gpu</code></td>
+</tr>
+<tr class="odd">
+<td>Rejected with <code>--gres=gpu:1</code></td>
+<td>No GPU type given</td>
+<td>Name one: <code>--gres=gpu:a10:1</code></td>
+</tr>
+<tr class="even">
+<td>Pending: <code>QOSGrpGRES</code></td>
+<td>All users together have reached the limit for that type</td>
+<td>Wait, or cancel and resubmit with another type</td>
+</tr>
+<tr class="odd">
+<td>Pending: <code>QOSMaxGRESPerUser</code></td>
+<td>Your own running jobs fill your limit</td>
+<td>Wait</td>
+</tr>
+<tr class="even">
+<td>Pending: <code>ReqNodeNotAvail, May be reserved for other job</code></td>
+<td>The node is being held for a higher-priority job</td>
+<td>Wait; it usually clears in minutes</td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+<section id="how-the-requests-were-sized" class="level2">
+<h2 class="anchored" data-anchor-id="how-the-requests-were-sized">How the requests were sized</h2>
+<p>We measured 229 completed jobs (3 to 384 pages, on l40s, h200 and a10 GPUs, all with <code>--force_ocr</code>), then set each request well above the worst case:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Resource</th>
+<th>Measured, for <span class="math inline">\(p\)</span> pages</th>
+<th>Request</th>
+<th>Smallest margin</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Time</td>
+<td>about <span class="math inline">\(97 + 3.8\,p\)</span> seconds on an a10, the slowest type</td>
+<td><span class="math inline">\(\lceil 15 + 0.25\,p \rceil\)</span> min</td>
+<td>3.1x</td>
+</tr>
+<tr class="even">
+<td>Memory</td>
+<td>about <span class="math inline">\(4.7 + 0.032\,p\)</span> GB; at most 18.2 GB</td>
+<td><span class="math inline">\(\max(16, \lceil 2\,(6 + 0.045\,p) \rceil)\)</span> GB</td>
+<td>2.25x</td>
+</tr>
+<tr class="odd">
+<td>Cores</td>
+<td>typically about 1 busy; at most 1.41</td>
+<td>4</td>
+<td>2.8x</td>
+</tr>
+</tbody>
+</table>
+<p>The reasoning carries over to other programs:</p>
+<ul>
+<li><strong>Start generous, measure, then trim.</strong> <code>seff &lt;jobid&gt;</code> (login nodes only) and <code>sacct</code> give the numbers. The driver’s follow-up job saves them for every run.</li>
+<li><strong>Leave a wide margin on time.</strong> A job that reaches its time limit loses all its work. We saw no sign that asking for less time made jobs start sooner. What did matter was staying under the 2-hour limit of the short lane.</li>
+<li><strong>Short jobs need a fixed allowance.</strong> Loading the models took 20 to 140 seconds depending on the node, so our tightest job was a short one, not the longest.</li>
+<li><strong>Unused memory and cores are not free.</strong> They did not delay our jobs, but Hazel counts them against your fairshare priority: 1 unit per core and 0.25 per GB, next to 18 for an a10, 40 for an l40s or 120 for an h200 (<code>gpu_partners</code>, December 2026). Moving from 8 cores and 32 GB to 4 and 16 cut the charge by 24% on an a10 and 14% on an l40s.</li>
+<li><strong>The GPU type is the largest part of the charge.</strong> If your program runs well on a small GPU, use one.</li>
+</ul>
+<hr>
+</section>
+<section id="software-versions" class="level2">
+<h2 class="anchored" data-anchor-id="software-versions">Software versions</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Package</th>
+<th>Version</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Python</td>
+<td>3.12</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>marker-pdf, surya-ocr</td>
+<td>1.10.2, 0.17.1</td>
+<td>The last versions we tested that need no Docker (Lesson 7)</td>
+</tr>
+<tr class="odd">
+<td>torch, torchvision</td>
+<td>2.7.1, 0.22.1</td>
+<td>marker needs torch 2.7.0 or later</td>
+</tr>
+<tr class="even">
+<td>CUDA build</td>
+<td>cu118</td>
+<td>The lowest CUDA build of torch 2.7, so it runs on the widest range of drivers (450 or later)</td>
+</tr>
+</tbody>
+</table>
+<p>The cu118 build has no support for the newest cards (<code>rtx_6000_pro</code>), so the GPU lists leave them out, along with the old p100, gtx_1080 and rtx_2080 cards. marker needs only about 5 GB of GPU memory. We have run it on a10, a30, l40s, h100 and h200, but not yet on l40 or a100.</p>
+<p>Give each tool its own environment. Programs like this pin PyTorch and related packages to versions that rarely agree.</p>
+<p>marker’s <code>--use_llm</code> option needs a network connection, so it does not work on the GPU nodes.</p>
+<hr>
+</section>
+<section id="after-the-job" class="level2">
+<h2 class="anchored" data-anchor-id="after-the-job">After the job</h2>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">squeue</span> <span class="at">-j</span> <span class="op">&lt;</span>jobid<span class="op">&gt;</span> -l      <span class="co"># while it waits or runs</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="ex">seff</span> <span class="op">&lt;</span>jobid<span class="op">&gt;</span>              <span class="co"># afterwards, on a login node</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="ex">sacct</span> <span class="at">-j</span> <span class="op">&lt;</span>jobid<span class="op">&gt;</span> --units=G <span class="at">--format</span><span class="op">=</span>JobID,State,ExitCode,Elapsed,MaxRSS,ReqMem</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<ul>
+<li><code>TIMEOUT</code>: raise <code>OVERHEAD_MIN</code> or <code>RATE_MIN_PER_PAGE</code> in the driver.</li>
+<li><code>OUT_OF_MEMORY</code>: raise the <code>MEM_*</code> constants in the driver.</li>
+<li><code>FAILED</code>: read <code>&lt;jobid&gt;.err</code> in the artifacts folder.</li>
+<li>A missing-model error: run <code>setup_marker.sh</code> again on a login node.</li>
+<li><code>CUDA available: False</code>: the job stops instead of running on the CPU. Try another GPU type or node.</li>
+</ul>
+</section>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

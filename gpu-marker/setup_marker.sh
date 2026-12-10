@@ -5,14 +5,13 @@
 # Run ONCE on a LOGIN node (it only installs + downloads -- no compute):
 #     bash setup_marker.sh
 #
-# Builds a SEPARATE conda env (env_marker312) from the docling env. marker and
-# docling both pin torch / transformers / pydantic and do NOT agree on versions,
-# so sharing one env risks an unsolvable pip resolve -- or worse, pip silently
-# downgrading torch to a CUDA build that no longer matches the A100 driver. One
-# env per tool keeps each torch pin stable. usrapps has 100 GB, so disk is no
-# reason to merge them.
+# Builds a conda env for marker ALONE (env_marker312). Tools like this pin torch /
+# transformers / pydantic and rarely agree on versions, so sharing one env risks an
+# unsolvable pip resolve -- or worse, pip silently swapping torch for a different
+# CUDA build. One env per tool keeps each torch pin stable.
 #
-# Companion: run_marker.sh (the Slurm GPU job). Mirrors the docling script pattern.
+# Companion: run_marker.sh (the Slurm GPU job). This is an EXAMPLE to adapt; "Lesson
+# N" in the comments refers to the Lessons section of README_marker_hpc.md.
 ###############################################################################
 
 set -euo pipefail   # fail fast: stop on first error / unset var / failed pipe
@@ -39,8 +38,8 @@ MARKER_MODELS="${USRAPPS}/marker_models"     # MODEL_CACHE_DIR -- the weights
 HF_CACHE="${USRAPPS}/hf_cache"               # any HF-Hub pulls (small for marker)
 
 # Redirect every cache to usrapps BEFORE installing or downloading anything, so
-# nothing lands in home. (Same rule as the docling setup.) MODEL_CACHE_DIR is the
-# critical one for marker; the others are belt-and-suspenders.
+# nothing lands in home (Lesson 6). MODEL_CACHE_DIR is the critical one for marker;
+# the others are belt-and-suspenders.
 export PIP_CACHE_DIR="${USRAPPS}/pip_cache"
 export CONDA_PKGS_DIRS="${USRAPPS}/conda_pkgs"
 export HF_HOME="${HF_CACHE}"
@@ -54,9 +53,9 @@ mkdir -p "${MARKER_MODELS}" "${HF_CACHE}" \
 
 # CUDA wheel tag. marker 1.10.x / surya 0.17.x require torch>=2.7.0, and torch
 # 2.7.x has NO cu121 wheel (cu121 stops at 2.5.1) -- the lowest CUDA build for
-# 2.7.x is cu118. So this env uses cu118, NOT cu121 like docling. cu118 = CUDA
-# 11.8 runtime, supported by every Hazel GPU driver (535 on A100, 525 on older
-# nodes), so it is actually MORE portable than the docling cu121 env.
+# 2.7.x is cu118. cu118 = CUDA 11.8 runtime, which needs only driver >= 450, the
+# lowest bar of any current wheel. The L40S, H200 and A10 nodes checked on 2026-11-24
+# ran drivers 595 to 610 (CUDA 13.2+), so it runs on all of them.
 #
 # GLIBC NOTE (verified on the cluster): torch 2.7.x wheels are built for
 # manylinux_2_28, i.e. they need glibc >= 2.28. Hazel's nodes run glibc 2.34
@@ -86,14 +85,14 @@ conda activate "${ENV_PREFIX}"
 # ----------------------------------------------------------------------------
 # Pin torch BEFORE marker so marker's install can't pull a different (newer-CUDA)
 # torch from PyPI. --index-url REPLACES the index, so torch can ONLY come from
-# the cu118 repo. (The --extra-index-url mistake is what put a too-new CUDA wheel
-# on a 535 driver in the docling work.)
+# the cu118 repo. (--extra-index-url leaves PyPI in play, and pip will take a newer
+# torch from there, possibly built for a CUDA the node driver does not support.)
 #
 # marker 1.10.2 / surya 0.17.1 require torch>=2.7.0,<3.0.0 (an earlier surya had
 # a 2.3.0 floor; surya 0.17.x raised it to 2.7.0). The highest torch with a
 # cu118 wheel is what we pin: 2.7.1 / torchvision 0.22.1. (Do NOT use 2.5.1 --
 # it is below marker's floor and the install will conflict. Do NOT let pip pick
-# the newest torch -- it grabs a +cu126/+cu128 build too new for the 535 driver.)
+# the newest torch -- it grabs a newer-CUDA build that was not tested here.)
 set -x  # echo the install so the .out shows exactly which wheel landed
 pip install torch==2.7.1 torchvision==0.22.1 \
     --index-url "https://download.pytorch.org/whl/${CUDA_TAG}"
@@ -105,14 +104,14 @@ set +x
 # its range, which is exactly what happened on an earlier attempt (it pulled a
 # +cu126 build). A constraints file pins the version for the resolver.
 #
-# marker-pdf and surya-ocr are pinned here too (README TRAP T24). An unpinned
-# `pip install marker-pdf` now resolves to marker 2.0.0 (2026-07-20): surya 0.22,
+# marker-pdf and surya-ocr are pinned here too (Lesson 7). An unpinned
+# `pip install marker-pdf` now resolves to marker 2.x (since 2026-07-20): a new surya,
 # transformers 5.x, and a GPU path that launches its OCR model as a vLLM server
 # via DOCKER, which Hazel's compute nodes do not offer. 1.10.2 / 0.17.1 is the
-# combination the Slurm acceptance runs (jobs 658992, 659014) were made with, and
-# surya's version also fixes WHICH model weights the prefetch downloads -- so
-# pinning surya pins the weights. Change these only together with a re-validation
-# on the tests/ papers (classify the diff, TRAP T23).
+# combination all our runs were made with, and surya's version also fixes WHICH model
+# weights the prefetch downloads -- so pinning surya pins the weights. If you change
+# these, re-check the output on a few of your own papers (classify_output_diff.py,
+# Lesson 12).
 MARKER_VERSION="1.10.2"
 SURYA_VERSION="0.17.1"
 CONSTRAINTS="${USRAPPS}/marker_constraints.txt"
@@ -141,8 +140,8 @@ pip install -c "${CONSTRAINTS}" "marker-pdf[full]==${MARKER_VERSION}"
 
 # pip check: confirm the dependency tree is internally consistent. The torch
 # re-pinning churn (2.4.1 -> 2.5.1 -> 2.7.1) can leave the env half-resolved, and
-# a missing sub-dep does NOT fail the install -- it only bites at runtime. (Job
-# 474502 crashed on a missing `psutil` that pip had not pulled; the GPU job still
+# a missing sub-dep does NOT fail the install -- it only bites at runtime. (One job
+# crashed on a missing `psutil` that pip had not pulled; the GPU job still
 # reported "success" with no output.) Run pip check here so a broken tree is
 # visible at SETUP time on the login node, not 20+ minutes into the GPU queue.
 # We capture rather than hard-abort (pip check exits 1 on any conflict, and
@@ -152,18 +151,18 @@ echo "=== pip check (dependency tree consistency) ==="
 if ! pip check; then
     echo "WARNING: pip check reported conflicts above. Resolve them (often a"
     echo "         missing or mismatched dep) before running the GPU job, or the"
-    echo "         job may crash at runtime like job 474502 did on psutil."
+    echo "         job may crash at runtime."
 fi
 
 # Sanity: confirm torch is still the cu118 build (marker didn't swap it) and that
 # imports work -- INCLUDING the marker CLI entry point and psutil, the exact
-# things that failed at runtime on job 474502. Importing `marker` alone is NOT
+# things that failed at runtime in one of our jobs. Importing `marker` alone is NOT
 # enough; the `marker` console script imports marker.scripts.convert, which pulls
 # psutil -- so we import that path explicitly to catch a missing CLI dep here.
 MARKER_VERSION="${MARKER_VERSION}" SURYA_VERSION="${SURYA_VERSION}" python - <<'PY'
 import os
 from importlib.metadata import version
-# The marker/surya pins held (README TRAP T24) -- a 2.x marker here means the
+# The marker/surya pins held (Lesson 7) -- a 2.x marker here means the
 # constraints file was bypassed, and the GPU job would need Docker to run.
 for pkg, want in (("marker-pdf", os.environ["MARKER_VERSION"]),
                   ("surya-ocr", os.environ["SURYA_VERSION"])):
@@ -178,7 +177,7 @@ assert torch.__version__.startswith("2.7.1"), \
     "not hold; check the pip install used -c marker_constraints.txt"
 assert torch.version.cuda == "11.8", \
     f"torch CUDA is {torch.version.cuda}, expected 11.8 (cu118 wheel)"
-import psutil                                 # CLI dep that was missing on 474502
+import psutil                                 # CLI dep that was missing once
 import marker, surya
 from marker.scripts.convert import convert_cli  # the `marker` console-script path
 from marker.models import create_model_dict
@@ -211,7 +210,7 @@ print("prefetched model keys:", sorted(d.keys()))
 PY
 
 # Prefetch the FONT too -- a SEPARATE asset from the model weights, and the thing
-# that broke job 474738. marker downloads GoNotoCurrent-Regular.ttf from
+# that broke an early job. marker downloads GoNotoCurrent-Regular.ttf from
 # models.datalab.to at conversion time (the first time a converter is built),
 # into settings.FONT_PATH inside the installed package. The offline GPU node
 # cannot reach that host, so every PDF timed out for ~5 min then failed. We
@@ -235,9 +234,9 @@ PY
 # Verify the offline path works -- this is the exact condition the GPU node runs
 # under (no network). We FORCE network off (not just HF offline) so that if any
 # asset is still missing, this fails HERE on the login node instead of timing out
-# for minutes per PDF on the compute node like job 474738 did. Building a
+# for minutes per PDF on the compute node. Building a
 # PdfConverter is what triggers download_font() at runtime, so this exercises the
-# font path too -- a model-only check would NOT have caught the 474738 failure.
+# font path too -- a model-only check would NOT catch a missing font.
 echo "=== verifying FULL offline path (models + font) ==="
 # A bogus proxy makes any stray outbound request fail instantly rather than
 # hang on a connect timeout -- so a missing asset surfaces in seconds, not the

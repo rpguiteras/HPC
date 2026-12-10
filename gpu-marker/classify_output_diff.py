@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
-"""Classify the diff between two marker (or docling / nougat) markdown outputs.
+"""Classify the diff between two marker markdown outputs of the same PDF.
 
 WHY THIS EXISTS
 ---------------
-The obvious acceptance test for a scheduler port is `diff new old` expecting an
-empty result, since the conversion flags did not change.  That test is WRONG for
-these tools, and the marker Slurm port is where we found out: job 659014's output
-differed from the LSF-era output of the same PDF in 109 hunks / 190 changed
-line-pairs, none of it caused by the port.  These are neural models, and near-tie
+The obvious test after changing a script, environment or scheduler is `diff new old`
+expecting an empty result, since the conversion flags did not change.  That test is
+WRONG for marker: when we moved from LSF to Slurm, the same 101-page PDF came out
+with 109 hunks / 190 changed line-pairs, none of it caused by the move.  marker
+runs neural models, and near-tie
 decisions -- heading level, a `g` vs `q` subscript, whether a figure panel is a
 figure or a caption -- fall differently between runs, especially on different GPU
-models.  See README TRAP T23.
+models.  See Lesson 12 in README_marker_hpc.md.
 
 So the acceptance question is not "is the diff empty" but "is anything in the diff
-shaped like a scheduler problem" -- truncation at a page boundary, a missing tail,
+shaped like a real problem" -- truncation at a page boundary, a missing tail,
 whole blocks gone, every error leaning the same direction.  This script sorts the
 changed lines into buckets so that question can actually be answered.
 
 USAGE
 -----
-    python marker/classify_output_diff.py NEW.md OLD.md
+    python classify_output_diff.py NEW.md OLD.md
 
 Read the output top down:
 
   * Any `add` / `delete` hunks at all, or differing line counts, mean whole blocks
-    appeared or vanished -- that IS scheduler-shaped, investigate.
+    appeared or vanished -- investigate.
   * The named buckets are cosmetic: same content, different rendering.
   * The OTHER bucket is what needs human eyes.  Check whether its errors go in BOTH
     directions (nondeterminism, benign) or all one way (systematic, investigate).
