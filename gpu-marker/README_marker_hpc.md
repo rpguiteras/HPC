@@ -108,8 +108,8 @@ cleanest prose, but it can drop code listings and garble footnote markers. Use
 
 1. **Pages.** It counts the PDF's pages on the login node.
 2. **Time, memory and cores** for $p$ pages:
-   $\lceil 15 + 0.25\,p \rceil$ minutes,
-   $\max(16, \lceil 2\,(6 + 0.045\,p) \rceil)$ GB, and 4 cores. For example, 100 pages
+   $\lceil 15 + 0.25p \rceil$ minutes,
+   $\max(16, \lceil 2\,(6 + 0.045p) \rceil)$ GB, and 4 cores. For example, 100 pages
    gets 40 minutes and 21 GB.
 3. **Lane**, meaning a partition and QOS pair (a QOS is a named set of limits):
 
